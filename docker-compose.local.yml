@@ -1,0 +1,123 @@
+# Run the whole app locally: ParadeDB + FastAPI backend + React frontend, with hot reload.
+#
+#   docker compose -f docker-compose.local.yml up --build
+#
+#   App:  http://localhost:5173
+#   API:  http://localhost:8000/docs
+#   DB:   localhost:5433  (user/password/db: rag / rag / rag, unless set in ./.env)
+#
+# Self-contained: its own project name, containers and volumes, so it never touches the
+# `paradedb` container or data from docker-compose.yml, and its DB port avoids a host Postgres
+# on 5432.
+#
+# Values are read from ./.env when present (see .env.example). Needed for real use:
+#   ANTHROPIC_API_KEY   answers (also read from backend/.env if set there)
+# Embeddings run locally with voyage-4-nano (no key). The first start downloads the model
+# (~700 MB) into the hf_models volume; uploads wait until it has loaded.
+# Optional: GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET for "Continue with Google".
+#
+# Stop:            docker compose -f docker-compose.local.yml down
+# Stop and wipe:   docker compose -f docker-compose.local.yml down -v   (deletes data and uploads)
+
+name: hybrid_rag_local
+
+services:
+  db:
+    image: paradedb/paradedb:pg18
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${LOCAL_POSTGRES_USER:-rag}
+      POSTGRES_PASSWORD: ${LOCAL_POSTGRES_PASSWORD:-rag}
+      POSTGRES_DB: ${LOCAL_POSTGRES_DB:-rag}
+    ports:
+      - "127.0.0.1:${LOCAL_DB_PORT:-5433}:5432"   # localhost only
+    volumes:
+      - pgdata:/var/lib/postgresql/
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    # Keeps each user's notifications (ADR 0006) so they reach users who were offline.
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  backend:
+    build:
+      context: ./backend
+    restart: unless-stopped
+    environment:
+      # These override backend/.env (which is mounted at /app/.env in this setup).
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: ${LOCAL_POSTGRES_USER:-rag}
+      POSTGRES_PASSWORD: ${LOCAL_POSTGRES_PASSWORD:-rag}
+      POSTGRES_DB: ${LOCAL_POSTGRES_DB:-rag}
+      # Local development only. Set your own in ./.env for anything shared.
+      JWT_SECRET: ${JWT_SECRET:-local-dev-only-change-me-0123456789abcdef}
+      # Empty values are ignored by the backend, so a key in backend/.env still applies.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-opus-5-5}
+      ANTHROPIC_EFFORT: ${ANTHROPIC_EFFORT:-low}
+      # local = voyage-4-nano running in the backend (no key; ~700 MB download on first start)
+      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-local}
+      HF_HOME: /models/huggingface
+      VOYAGE_API_KEY: ${VOYAGE_API_KEY:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_REDIRECT_URI: http://localhost:8000/api/v1/auth/google/callback
+      FRONTEND_URL: http://localhost:5173
+      CORS_ORIGINS: http://localhost:5173
+      UPLOAD_DIR: /data/uploads
+      REDIS_URL: redis://redis:6379/0
+    # Apply migrations, then serve with live reload.
+    command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - ./backend:/app          # live reload; the Python env lives in /opt/venv (see Dockerfile)
+      - hf_models:/models       # the embedding model, downloaded once
+      - uploads:/data/uploads   # original files survive restarts
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+
+  frontend:
+    build:
+      context: ./frontend
+    restart: unless-stopped
+    environment:
+      VITE_API_URL: http://localhost:8000   # the browser calls the API on the host port
+      CHOKIDAR_USEPOLLING: "true"           # file watching through bind mounts
+    ports:
+      - "127.0.0.1:5173:5173"
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules       # keep the container's node_modules, not the host's
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  uploads:
+  hf_models:
+  redisdata:

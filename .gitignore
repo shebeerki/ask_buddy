@@ -1,0 +1,26 @@
+# Secrets: any .env or .env.* at any depth, except the committed templates
+.env
+.env.*
+!.env.example
+
+# Python
+.venv/
+__pycache__/
+*.py[oc]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Node / Vite
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Logs and OS junk
+*.log
+.DS_Store
+
+# Local scratch notes
+commands.txt

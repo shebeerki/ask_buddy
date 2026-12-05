@@ -1,9 +1,22 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, CheckCircle2, ChevronLeft, ChevronRight, CloudUpload, FileText, LoaderCircle } from "lucide-react";
-import { useRef, useState, type DragEvent } from "react";
-import { Alert, Spinner } from "../components/ui";
+import {
+  AlertCircle,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  CloudUpload,
+  Eye,
+  FilePen,
+  FileText,
+  LoaderCircle,
+  Trash2,
+} from "lucide-react";
+import { useRef, useState, type DragEvent, type ReactNode } from "react";
+import { DocumentViewer } from "../components/DocumentViewer";
+import { useToast } from "../components/Toaster";
+import { Alert, Button, Modal, Spinner } from "../components/ui";
 import { ApiError, api, uploadWithProgress } from "../lib/api";
-import { useLiveStatus } from "../lib/notifications";
+import { removeDocument, useLiveStatus } from "../lib/notifications";
 import type { DocumentItem, DocumentList, DocumentStatus } from "../lib/types";
 
 const MAX_MB = 20;
@@ -20,6 +33,9 @@ export default function DocumentsPage() {
     // No polling: status changes arrive over the notifications WebSocket (spec 004).
   });
   const live = useLiveStatus();
+  const [viewing, setViewing] = useState<DocumentItem | null>(null);
+  const [deleting, setDeleting] = useState<DocumentItem | null>(null);
+  const replace = useReplace();
 
   const pages = Math.max(1, Math.ceil((documents.data?.total ?? 0) / PAGE_SIZE));
 
@@ -67,14 +83,30 @@ export default function DocumentsPage() {
                   <th className="px-4 py-3 font-medium">Status</th>
                   <th className="hidden px-4 py-3 text-right font-medium sm:table-cell">Passages</th>
                   <th className="hidden px-4 py-3 font-medium lg:table-cell">Uploaded</th>
+                  <th className="px-4 py-3 text-right font-medium">
+                    <span className="sr-only">Actions</span>
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
-                {documents.data?.items.map((d) => <Row key={d.id} doc={d} />)}
+                {documents.data?.items.map((d) => (
+                  <Row
+                    key={d.id}
+                    doc={d}
+                    replacing={replace.target === d.id}
+                    onView={() => setViewing(d)}
+                    onReplace={() => replace.pick(d)}
+                    onDelete={() => setDeleting(d)}
+                  />
+                ))}
               </tbody>
             </table>
           )}
         </div>
+
+        {replace.input}
+        <DocumentViewer doc={viewing} onClose={() => setViewing(null)} />
+        <DeleteDialog doc={deleting} onClose={() => setDeleting(null)} />
 
         {pages > 1 && (
           <div className="mt-4 flex items-center justify-end gap-3 text-sm text-ink-2">
@@ -127,7 +159,19 @@ function LiveBadge({ status, onRefresh }: { status: ReturnType<typeof useLiveSta
   );
 }
 
-function Row({ doc }: { doc: DocumentItem }) {
+function Row({
+  doc,
+  replacing,
+  onView,
+  onReplace,
+  onDelete,
+}: {
+  doc: DocumentItem;
+  replacing: boolean;
+  onView: () => void;
+  onReplace: () => void;
+  onDelete: () => void;
+}) {
   return (
     <tr className="align-top transition hover:bg-surface-2/60">
       <td className="max-w-0 px-4 py-3">
@@ -154,6 +198,19 @@ function Row({ doc }: { doc: DocumentItem }) {
       </td>
       <td className="hidden px-4 py-3 whitespace-nowrap text-ink-2 lg:table-cell">
         {new Date(doc.created_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
+      </td>
+      <td className="px-3 py-2.5">
+        <div className="flex justify-end gap-0.5">
+          <IconButton label={`View ${doc.filename}`} onClick={onView}>
+            <Eye className="size-4" />
+          </IconButton>
+          <IconButton label={`Replace ${doc.filename} with a new version`} onClick={onReplace} disabled={replacing}>
+            {replacing ? <Spinner /> : <FilePen className="size-4" />}
+          </IconButton>
+          <IconButton label={`Delete ${doc.filename}`} onClick={onDelete} danger>
+            <Trash2 className="size-4" />
+          </IconButton>
+        </div>
       </td>
     </tr>
   );
@@ -201,14 +258,9 @@ function UploadZone({ onUploaded }: { onUploaded: () => void }) {
   function pick(file: File | undefined) {
     if (!file || upload.isPending) return;
     setMessage(null);
-    // Checked again by the server; this just saves a pointless upload (AC-9).
-    const ext = file.name.slice(file.name.lastIndexOf(".")).toLowerCase();
-    if (!ALLOWED.includes(ext)) {
-      setMessage({ tone: "error", text: `Only ${ALLOWED.join(", ")} files are supported.` });
-      return;
-    }
-    if (file.size > MAX_MB * 1024 * 1024) {
-      setMessage({ tone: "error", text: `This file is larger than the ${MAX_MB} MB limit.` });
+    const problem = checkFile(file);
+    if (problem) {
+      setMessage({ tone: "error", text: problem });
       return;
     }
     upload.mutate(file);
@@ -266,6 +318,139 @@ function UploadZone({ onUploaded }: { onUploaded: () => void }) {
       )}
     </div>
   );
+}
+
+function IconButton({
+  label,
+  onClick,
+  disabled,
+  danger,
+  children,
+}: {
+  label: string;
+  onClick: () => void;
+  disabled?: boolean;
+  danger?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      disabled={disabled}
+      aria-label={label}
+      title={label}
+      className={`grid size-8 place-items-center rounded-lg text-ink-3 transition disabled:opacity-50 ${
+        danger ? "hover:bg-danger-soft hover:text-danger-ink" : "hover:bg-surface-2 hover:text-ink"
+      }`}
+    >
+      {children}
+    </button>
+  );
+}
+
+/** Replace a document's file: pick a file, PUT it, the row re-indexes live (spec 005). */
+function useReplace() {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const input = useRef<HTMLInputElement>(null);
+  const targetRef = useRef<DocumentItem | null>(null);
+  const [target, setTarget] = useState<string | null>(null);
+
+  const mutation = useMutation({
+    mutationFn: ({ doc, file }: { doc: DocumentItem; file: File }) => {
+      const form = new FormData();
+      form.append("file", file);
+      return uploadWithProgress<DocumentItem>(`/api/v1/documents/${doc.id}/file`, form, () => {}, "PUT");
+    },
+    onSuccess: (updated, { doc }) => {
+      // Identical bytes are a no-op on the server: the document comes back still indexed.
+      if (updated.status !== "pending") {
+        toast({ tone: "info", title: "Nothing changed", body: `That file is identical to “${doc.filename}”.` });
+      } else {
+        toast({ tone: "info", title: `Replacing “${doc.filename}”`, body: "Re-indexing now. Unchanged passages are reused." });
+      }
+      void queryClient.invalidateQueries({ queryKey: ["documents"] });
+    },
+    onError: (err) =>
+      toast({ tone: "error", title: "Couldn't replace the file", body: err instanceof ApiError ? err.message : undefined }),
+    onSettled: () => setTarget(null),
+  });
+
+  function pick(doc: DocumentItem) {
+    targetRef.current = doc;
+    input.current?.click();
+  }
+
+  function onFile(file: File | undefined) {
+    const doc = targetRef.current;
+    if (!file || !doc) return;
+    const problem = checkFile(file);
+    if (problem) {
+      toast({ tone: "error", title: "Couldn't replace the file", body: problem });
+      return;
+    }
+    setTarget(doc.id);
+    mutation.mutate({ doc, file });
+  }
+
+  return {
+    target,
+    pick,
+    input: (
+      <input
+        ref={input}
+        type="file"
+        accept={ALLOWED.join(",")}
+        className="hidden"
+        onChange={(e) => {
+          onFile(e.target.files?.[0]);
+          e.target.value = "";
+        }}
+      />
+    ),
+  };
+}
+
+function DeleteDialog({ doc, onClose }: { doc: DocumentItem | null; onClose: () => void }) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const mutation = useMutation({
+    mutationFn: (d: DocumentItem) => api<void>(`/api/v1/documents/${d.id}`, { method: "DELETE" }),
+    onSuccess: (_, d) => {
+      removeDocument(queryClient, d.id);
+      toast({ tone: "success", title: `“${d.filename}” deleted` });
+      onClose();
+    },
+    onError: (err) =>
+      toast({ tone: "error", title: "Couldn't delete the file", body: err instanceof ApiError ? err.message : undefined }),
+  });
+
+  return (
+    <Modal open={doc !== null} onClose={() => !mutation.isPending && onClose()} title="Delete this file?">
+      <div className="px-5 py-4 text-sm text-ink-2">
+        <p>
+          <span className="font-semibold text-ink">“{doc?.filename}”</span> will be removed from your library and from
+          search. Answers you already received keep their quotes.
+        </p>
+        <div className="mt-5 flex justify-end gap-2">
+          <Button variant="secondary" onClick={onClose} disabled={mutation.isPending}>
+            Cancel
+          </Button>
+          <Button variant="danger" loading={mutation.isPending} onClick={() => doc && mutation.mutate(doc)}>
+            Delete
+          </Button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+/** Checked again by the server; this just saves a pointless upload (AC-9). */
+function checkFile(file: File): string | null {
+  const ext = file.name.slice(file.name.lastIndexOf(".")).toLowerCase();
+  if (!ALLOWED.includes(ext)) return `Only ${ALLOWED.join(", ")} files are supported.`;
+  if (file.size > MAX_MB * 1024 * 1024) return `This file is larger than the ${MAX_MB} MB limit.`;
+  return null;
 }
 
 function typeLabel(mime: string): string {

@@ -69,10 +69,11 @@ export function uploadWithProgress<T>(
   path: string,
   form: FormData,
   onProgress: (fraction: number) => void,
+  method: "POST" | "PUT" = "POST",
 ): Promise<T> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open("POST", `${API_URL}${path}`);
+    xhr.open(method, `${API_URL}${path}`);
     const token = tokenStore.get();
     if (token) xhr.setRequestHeader("Authorization", `Bearer ${token}`);
     xhr.upload.onprogress = (e) => {
@@ -94,4 +95,22 @@ export function uploadWithProgress<T>(
     xhr.onerror = () => reject(new ApiError(0, "Can't reach the server.", null));
     xhr.send(form);
   });
+}
+
+/** A protected file as a Blob. An <iframe src> or <a href> can't send the bearer token,
+ * so files are fetched here and shown through a blob: URL. */
+export async function fetchFile(path: string, signal?: AbortSignal): Promise<Blob> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_URL}${path}`, { headers: authHeaders(), signal });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") throw err;
+    throw new ApiError(0, "Can't reach the server. Is the backend running?", null);
+  }
+  if (!response.ok) {
+    const body: unknown = await response.json().catch(() => null);
+    if (response.status === 401 && tokenStore.get()) onUnauthorized?.();
+    throw new ApiError(response.status, detailOf(body, `Couldn't open the file (${response.status})`), body);
+  }
+  return response.blob();
 }

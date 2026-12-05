@@ -1,5 +1,5 @@
-import { GraduationCap, LoaderCircle } from "lucide-react";
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import { GraduationCap, LoaderCircle, X } from "lucide-react";
+import { useEffect, useRef, type ButtonHTMLAttributes, type ReactNode } from "react";
 
 export function Logo({ className = "" }: { className?: string }) {
   return (
@@ -69,5 +69,59 @@ export function Avatar({ name, url }: { name: string; url: string | null }) {
     <div className="grid size-9 place-items-center rounded-full bg-peach-soft text-xs font-bold text-peach-ink">
       {initials || "?"}
     </div>
+  );
+}
+
+/** A modal on the native <dialog>: focus is trapped, Esc and a click outside close it. */
+export function Modal({
+  open,
+  onClose,
+  title,
+  subtitle,
+  actions,
+  size = "md",
+  children,
+}: {
+  open: boolean;
+  onClose: () => void;
+  title: string;
+  subtitle?: ReactNode;
+  actions?: ReactNode;
+  size?: "md" | "xl";
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = ref.current;
+    if (!dialog) return;
+    if (open && !dialog.open) dialog.showModal();
+    if (!open && dialog.open) dialog.close();
+  }, [open]);
+
+  return (
+    <dialog
+      ref={ref}
+      onClose={onClose}
+      onClick={(e) => e.target === ref.current && onClose()}
+      className={`m-auto w-[calc(100%-2rem)] rounded-3xl border border-line bg-surface p-0 text-ink shadow-lift backdrop:bg-black/40 backdrop:backdrop-blur-sm ${
+        size === "xl" ? "h-[calc(100dvh-4rem)] max-w-5xl" : "max-w-md"
+      }`}
+    >
+      {open && (
+        <div className="flex h-full flex-col">
+          <div className="flex items-start gap-3 border-b border-line px-5 py-4">
+            <div className="min-w-0 flex-1">
+              <h2 className="truncate font-display text-lg font-semibold tracking-tight">{title}</h2>
+              {subtitle && <div className="mt-0.5 text-xs text-ink-3">{subtitle}</div>}
+            </div>
+            {actions}
+            <button onClick={onClose} className="rounded-lg p-1.5 text-ink-3 hover:bg-surface-2 hover:text-ink" aria-label="Close">
+              <X className="size-4" />
+            </button>
+          </div>
+          <div className="min-h-0 flex-1">{children}</div>
+        </div>
+      )}
+    </dialog>
   );
 }

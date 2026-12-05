@@ -23,9 +23,15 @@ export interface DocumentStatusEvent {
   at: string;
 }
 
+export interface DocumentDeletedEvent {
+  kind: "document.deleted";
+  document_id: string;
+  filename: string;
+}
+
 type ServerMessage =
   | { type: "ready"; last_id: string }
-  | { type: "notification"; id: string; event: DocumentStatusEvent }
+  | { type: "notification"; id: string; event: DocumentStatusEvent | DocumentDeletedEvent }
   | { type: "ping" };
 
 const LiveContext = createContext<LiveStatus>("offline");
@@ -76,6 +82,8 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
         } else if (message.type === "notification") {
           localStorage.setItem(lastIdKey(user.id), message.id);
           if (message.event.kind === "document.status") applyDocumentEvent(queryClient, message.event, toast);
+          // Deleted here or in another tab: drop the row everywhere (no toast, the action was the user's).
+          else if (message.event.kind === "document.deleted") removeDocument(queryClient, message.event.document_id);
         }
       };
       socket.onclose = (e) => {
@@ -142,4 +150,13 @@ function applyDocumentEvent(
   } else if (event.status === "failed") {
     toast({ tone: "error", title: `“${event.filename}” couldn't be processed`, body: event.error ?? undefined });
   }
+}
+
+export function removeDocument(queryClient: QueryClient, documentId: string) {
+  queryClient.setQueriesData<DocumentList>({ queryKey: ["documents"] }, (old) =>
+    old && old.items.some((d) => d.id === documentId)
+      ? { ...old, items: old.items.filter((d) => d.id !== documentId), total: old.total - 1 }
+      : old,
+  );
+  void queryClient.invalidateQueries({ queryKey: ["documents"] });
 }

@@ -1,0 +1,176 @@
+"""The signed-in user's documents: upload, list, view, replace, delete (specs 002, 003, 005)."""
+
+import uuid
+from typing import Annotated
+
+from fastapi import APIRouter, BackgroundTasks, File, HTTPException, Query, UploadFile, status
+from fastapi.responses import FileResponse, JSONResponse
+
+from app.api.schemas.documents import DocumentList, DocumentOut
+from app.db.models import Document, DocumentStatus
+from app.db.repositories.documents import DocumentRepository
+from app.dependencies import CurrentUser, SessionDep
+from app.documents.service import (
+    DocumentNotFoundError,
+    DocumentService,
+    DuplicateDocumentError,
+    FileRejectedError,
+    receive_file,
+)
+from app.ingestion.service import IngestionService
+from app.llm.embeddings import get_embedder
+from app.notifications.service import get_notifier
+
+router = APIRouter(prefix="/documents", tags=["documents"])
+
+
+def _out(document: Document, chunk_count: int) -> DocumentOut:
+    return DocumentOut(
+        id=document.id,
+        filename=document.filename,
+        title=document.title,
+        mime_type=document.mime_type,
+        size_bytes=document.size_bytes,
+        status=DocumentStatus(document.status),
+        error=document.error,
+        chunk_count=chunk_count,
+        created_at=document.created_at,
+        updated_at=document.updated_at,
+    )
+
+
+def _duplicate(exc: DuplicateDocumentError) -> JSONResponse:
+    # 409 body per spec 002 AC-17: the client can link to the existing document.
+    return JSONResponse(
+        status_code=status.HTTP_409_CONFLICT,
+        content={"detail": str(exc), "existing_id": str(exc.existing.id)},
+    )
+
+
+@router.post(
+    "",
+    status_code=status.HTTP_202_ACCEPTED,
+    responses={409: {}, 413: {}, 415: {}, 422: {}},
+)
+async def upload_document(
+    file: Annotated[UploadFile, File()],
+    user: CurrentUser,
+    session: SessionDep,
+    background: BackgroundTasks,
+) -> DocumentOut:
+    document_id = uuid.uuid4()
+    # The stored name is the document id, never the user's file name.
+    try:
+        received = await receive_file(file, str(document_id))
+    except FileRejectedError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from None
+
+    repo = DocumentRepository(session)
+    existing = await repo.get_by_hash(user.id, received.content_hash)
+    if existing is not None:
+        received.discard()
+        return _duplicate(DuplicateDocumentError(existing))  # type: ignore[return-value]  # 409 body
+
+    try:
+        document = await repo.create(
+            Document(
+                id=document_id,
+                owner_id=user.id,
+                filename=received.filename,
+                mime_type=received.mime_type,
+                size_bytes=received.size,
+                storage_path=str(received.path),
+                content_hash=received.content_hash,
+            )
+        )
+        await session.commit()
+    except BaseException:
+        received.discard()
+        raise
+
+    background.add_task(IngestionService(get_embedder()).process, document.id)
+    return _out(document, 0)
+
+
+@router.get("")
+async def list_documents(
+    user: CurrentUser,
+    session: SessionDep,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> DocumentList:
+    items, total = await DocumentRepository(session).list_with_counts(user.id, limit, offset)
+    return DocumentList(items=[_out(i.document, i.chunk_count) for i in items], total=total)
+
+
+@router.get("/{document_id}", responses={404: {}})
+async def get_document(
+    document_id: uuid.UUID, user: CurrentUser, session: SessionDep
+) -> DocumentOut:
+    repo = DocumentRepository(session)
+    document = await repo.get_owned(user.id, document_id)
+    if document is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Document not found.")
+    return _out(document, await repo.chunk_count(document.id))
+
+
+@router.get("/{document_id}/file", responses={404: {}}, response_class=FileResponse)
+async def view_document_file(
+    document_id: uuid.UUID, user: CurrentUser, session: SessionDep
+) -> FileResponse:
+    """The file exactly as uploaded, shown inline. Markdown and text are sent as plain text,
+    and nosniff stops a browser from guessing a riskier type (e.g. HTML) from the content."""
+    try:
+        document = await DocumentService(session, get_notifier()).stored_file(user.id, document_id)
+    except DocumentNotFoundError:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Document not found.") from None
+    media_type = (
+        "application/pdf"
+        if document.mime_type == "application/pdf"
+        else "text/plain; charset=utf-8"
+    )
+    return FileResponse(
+        document.storage_path,
+        media_type=media_type,
+        filename=document.filename,
+        content_disposition_type="inline",
+        headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"},
+    )
+
+
+@router.put(
+    "/{document_id}/file",
+    status_code=status.HTTP_202_ACCEPTED,
+    responses={404: {}, 409: {}, 413: {}, 415: {}, 422: {}},
+)
+async def replace_document_file(
+    document_id: uuid.UUID,
+    file: Annotated[UploadFile, File()],
+    user: CurrentUser,
+    session: SessionDep,
+    background: BackgroundTasks,
+) -> DocumentOut:
+    """Replace the file and re-index it. Old chunks are deleted at once; embedding_cache is
+    kept, so passages that didn't change are not embedded again."""
+    service = DocumentService(session, get_notifier())
+    try:
+        document, reprocess = await service.replace(user.id, document_id, file)
+    except DocumentNotFoundError:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Document not found.") from None
+    except FileRejectedError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from None
+    except DuplicateDocumentError as exc:
+        return _duplicate(exc)  # type: ignore[return-value]  # 409 body as on upload
+    if reprocess:
+        background.add_task(IngestionService(get_embedder()).process, document.id)
+        return _out(document, 0)
+    return _out(document, await DocumentRepository(session).chunk_count(document.id))
+
+
+@router.delete("/{document_id}", status_code=status.HTTP_204_NO_CONTENT, responses={404: {}})
+async def delete_document(document_id: uuid.UUID, user: CurrentUser, session: SessionDep) -> None:
+    """Delete the document, its chunks and its file. embedding_cache entries are kept."""
+    try:
+        await DocumentService(session, get_notifier()).delete(user.id, document_id)
+    except DocumentNotFoundError:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Document not found.") from None

@@ -1,0 +1,195 @@
+"""One chat turn: save the question, retrieve, stream the answer, save it and its usage."""
+
+import logging
+import time
+import uuid
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
+from typing import Any
+
+import anthropic
+import anyio
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.chat.prompt import (
+    SYSTEM_PROMPT,
+    build_messages,
+    retrieval_query,
+    session_title,
+    source_payload,
+)
+from app.config import settings
+from app.db.models import LlmUsage, MessageRole, MessageStatus, UsageKind
+from app.db.repositories.chat import ChatRepository
+from app.db.repositories.usage import UsageRepository
+from app.llm.chat import ChatModel, ChatUsage
+from app.llm.embeddings import Embedder, EmbeddingError
+from app.retrieval.hybrid import HybridRetriever
+
+logger = logging.getLogger(__name__)
+
+REFUSAL_NOTE = "\n\n_I can't help with that request._"
+
+
+@dataclass(frozen=True)
+class ChatEvent:
+    """One server-sent event: `event` names it, `data` is JSON-serialisable."""
+
+    event: str
+    data: dict[str, Any] = field(default_factory=dict)
+
+
+class ChatService:
+    def __init__(
+        self,
+        embedder: Embedder,
+        chat_model: ChatModel,
+        session_factory: async_sessionmaker[AsyncSession],
+    ):
+        self.embedder = embedder
+        self.chat_model = chat_model
+        self.session_factory = session_factory
+        self.retriever = HybridRetriever(embedder, session_factory)
+
+    async def answer(
+        self, user_id: uuid.UUID, session_id: uuid.UUID, question: str
+    ) -> AsyncIterator[ChatEvent]:
+        """Events, in order: `user_message`, `sources`, `delta`* (answer text as generated),
+        then `done` or `error`."""
+        started = time.perf_counter()
+
+        # 1. Save the question and load the context (earlier turns).
+        async with self.session_factory() as session, session.begin():
+            repo = ChatRepository(session)
+            history = await repo.recent_messages(session_id, settings.CHAT_HISTORY_MESSAGES)
+            user_message = await repo.add_message(session_id, MessageRole.user, question)
+            chat = await repo.get_session(user_id, session_id)
+            title = chat.title if chat else ""
+            if chat is not None and not history:
+                title = session_title(question)
+                await repo.rename_session(chat, title)
+            await repo.touch_session(session_id)
+        yield ChatEvent(
+            "user_message", {"id": user_message.id, "session_id": str(session_id), "title": title}
+        )
+
+        # 2. Hybrid retrieval over this user's documents only.
+        try:
+            retrieval = await self.retriever.retrieve(user_id, retrieval_query(history, question))
+        except EmbeddingError:
+            logger.exception("query embedding failed", extra={"session_id": str(session_id)})
+            yield ChatEvent("error", {"detail": "Search is unavailable right now. Try again."})
+            return
+        sources = source_payload(retrieval.chunks)
+        yield ChatEvent("sources", {"sources": sources})
+        await self._record(
+            LlmUsage(
+                user_id=user_id,
+                session_id=session_id,
+                kind=UsageKind.embed_query.value,
+                provider=self.embedder.provider,
+                model=self.embedder.model,
+                input_tokens=retrieval.query_embedding.tokens,
+                duration_ms=retrieval.embed_ms,
+            )
+        )
+
+        # 3. Stream the answer. Whatever happens, save what was generated and its usage.
+        messages = build_messages(history, question, retrieval.chunks)
+        usage = ChatUsage(model=self.chat_model.model)
+        parts: list[str] = []
+        status = MessageStatus.interrupted  # until the stream finishes
+        error: str | None = None
+        try:
+            async for text in self.chat_model.stream(SYSTEM_PROMPT, messages, usage):
+                parts.append(text)
+                yield ChatEvent("delta", {"text": text})
+            if usage.stop_reason == "refusal":
+                parts.append(REFUSAL_NOTE)
+                yield ChatEvent("delta", {"text": REFUSAL_NOTE})
+            status = MessageStatus.complete
+        except anthropic.APIError as exc:
+            status = MessageStatus.failed
+            error = _api_error_detail(exc)
+            logger.exception("chat model failed", extra={"session_id": str(session_id)})
+        finally:
+            # Runs on success, on error, and when the client disconnects (cancellation),
+            # so shield the writes from the cancellation.
+            with anyio.CancelScope(shield=True):
+                assistant_id = await self._finish(
+                    user_id, session_id, "".join(parts), sources, status, usage
+                )
+        if error is not None:
+            yield ChatEvent("error", {"detail": error, "message_id": assistant_id})
+            return
+        yield ChatEvent(
+            "done",
+            {
+                "message_id": assistant_id,
+                "usage": {
+                    "model": usage.model,
+                    "input_tokens": usage.input_tokens,
+                    "output_tokens": usage.output_tokens,
+                    "cache_read_input_tokens": usage.cache_read_input_tokens,
+                    "time_to_first_token_ms": usage.time_to_first_token_ms,
+                    "total_ms": int((time.perf_counter() - started) * 1000),
+                },
+            },
+        )
+
+    async def _finish(
+        self,
+        user_id: uuid.UUID,
+        session_id: uuid.UUID,
+        content: str,
+        sources: list[dict[str, Any]],
+        status: MessageStatus,
+        usage: ChatUsage,
+    ) -> int | None:
+        try:
+            async with self.session_factory() as session, session.begin():
+                repo = ChatRepository(session)
+                message = await repo.add_message(
+                    session_id, MessageRole.assistant, content, sources=sources, status=status
+                )
+                await repo.touch_session(session_id)
+                await UsageRepository(session).record(
+                    LlmUsage(
+                        user_id=user_id,
+                        session_id=session_id,
+                        message_id=message.id,
+                        kind=UsageKind.chat.value,
+                        provider=self.chat_model.provider,
+                        model=usage.model,
+                        input_tokens=usage.input_tokens,
+                        output_tokens=usage.output_tokens,
+                        cache_creation_input_tokens=usage.cache_creation_input_tokens,
+                        cache_read_input_tokens=usage.cache_read_input_tokens,
+                        time_to_first_token_ms=usage.time_to_first_token_ms,
+                        duration_ms=usage.duration_ms,
+                        stop_reason=usage.stop_reason or status.value,
+                        request_id=usage.request_id,
+                    )
+                )
+                return message.id
+        except Exception:
+            # The answer was already streamed; failing to store it must not crash the stream.
+            logger.exception("saving chat turn failed", extra={"session_id": str(session_id)})
+            return None
+
+    async def _record(self, usage: LlmUsage) -> None:
+        try:
+            async with self.session_factory() as session, session.begin():
+                await UsageRepository(session).record(usage)
+        except Exception:
+            logger.exception("recording usage failed")
+
+
+def _api_error_detail(exc: anthropic.APIError) -> str:
+    if isinstance(exc, anthropic.RateLimitError):
+        return "The assistant is busy right now. Please try again in a moment."
+    if isinstance(exc, anthropic.AuthenticationError | anthropic.PermissionDeniedError):
+        return "The assistant is not configured correctly (API key)."
+    if isinstance(exc, anthropic.APIConnectionError):
+        return "Couldn't reach the assistant. Check the server's network connection."
+    return "The assistant failed to answer. Please try again."

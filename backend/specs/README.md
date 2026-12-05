@@ -1,0 +1,55 @@
+# Specs
+
+One folder per feature, numbered in the order they are built: `specs/NNN-short-name/`.
+
+| File | Answers | Written by | Approved before |
+| --- | --- | --- | --- |
+| `spec.md` | What and why: user stories, acceptance criteria, scope | You (Claude can draft) | `plan.md` is written |
+| `plan.md` | How: API, data model, modules touched, decisions, risks, AC → test table | Claude or you | Any code is written |
+| `tasks.md` | In what order: small steps, each naming its ACs and tests | Claude | Work starts |
+
+Templates are in `_templates/`. Rules that apply to every spec are in [constitution.md](constitution.md).
+Design decisions a plan depends on are recorded as ADRs in [`../docs/decisions/`](../docs/decisions/README.md).
+
+## Loop
+
+1. Copy `_templates/spec.md`, fill in the stories and ACs, mark open questions.
+2. Review the spec and resolve every open question. Set `Status: Approved`.
+3. Ask Claude: "Write plan.md and tasks.md for specs/NNN-name. Don't write code yet."
+   Any choice between real alternatives becomes an ADR with `Status: Proposed`.
+4. Review the plan and accept its ADRs. Set the spec to `In progress`.
+5. Ask Claude: "Implement task N of specs/NNN-name/tasks.md." One task per request or per session.
+   Tick the task only when its tests pass and the static checks are green.
+6. When all tasks are ticked: check every AC by hand once, then mark the spec `Status: Done`.
+
+A change of behaviour after a spec is `Done` is a new spec, or a new AC in an open one. A later
+spec that changes an AC of an earlier one marks that AC _Superseded by NNN_ in place.
+
+## Status values
+
+`Draft` → `Approved` → `In progress` → `Done` (or `Superseded by NNN`)
+
+**Backfilled.** Specs 003–005 were written after their code. Each says so in its status
+line, and its open tasks list the review steps that would have come first: accepting the
+ADRs, checking the ACs by hand and closing test gaps. Don't do this for new features.
+
+## Index
+
+| # | Feature | Status | Decisions | Still open |
+| --- | --- | --- | --- | --- |
+| 001 | Core hybrid retrieval (in-memory, CLI) | Done | — | Spec lives outside this repo (earlier lesson); its chunker was ported in 002 |
+| 002 | [Document upload and listing](002-document-upload/spec.md) | In progress | 0001, 0002, 0005 | Accept ADR 0005; tests for AC-4 (`EXPLAIN`), AC-7, AC-13, AC-15, AC-16, AC-18; frontend tests; manual AC check |
+| 003 | [Accounts, per-user documents and streaming chat](003-auth-chat/spec.md) | In progress (backfilled) | 0003, 0004 | Accept ADRs; Google sign-in by hand; retrieval eval set |
+| 004 | [Live notifications](004-live-notifications/spec.md) | In progress (backfilled) | 0006 | Accept ADR; AC-5/AC-6 by hand |
+| 005 | [View, replace and delete a document](005-document-actions/spec.md) | In progress (backfilled) | 0001, 0007 | Accept ADR; viewer by hand; frontend tests |
+
+## Gaps against the constitution
+
+Known gaps, each tracked by a task. Close them or amend the rule in `constitution.md`, with a date.
+
+| Rule | Gap | Task |
+| --- | --- | --- |
+| 2. Every AC is tested | Backend gaps above; no frontend tests (Vitest not set up) | 002 T3, T6, T7, T8, T11 |
+| 3. Retrieval quality is measured | No eval set or recall@k yet (`tests/eval/` is empty) | 003 T11 |
+| 8. Frontend types are generated | `frontend/src/lib/types.ts` is written by hand | 002 T9 |
+| 9. Static checks on every commit | No ESLint, Makefile or pre-commit hook; ruff, mypy and `tsc` are run by hand | 002 T0 |

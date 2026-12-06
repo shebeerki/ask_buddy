@@ -1,0 +1,7 @@
+# Build context is the repository root (see Dockerfile.prod); send only what it copies.
+*
+!frontend/
+!deploy/Caddyfile
+frontend/node_modules
+frontend/dist
+frontend/*.tsbuildinfo

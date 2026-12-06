@@ -1,0 +1,102 @@
+#!/bin/bash
+# First boot of the app instance (spec 006 AC-14): Docker, volumes, deploy files, and a
+# systemd unit that starts the last released version on every boot.
+# Rendered by Terraform: "$${name}" in this file is shell, a single dollar-brace is a Terraform value.
+set -euxo pipefail
+exec > >(tee -a /var/log/user-data.log) 2>&1
+
+PROJECT="${project_name}"
+REGION="${aws_region}"
+APP_DIR="${app_dir}"
+
+# ---------------------------------------------------------------- packages
+dnf install -y docker xfsprogs python3
+systemctl enable --now docker
+
+case "$(uname -m)" in
+  x86_64) COMPOSE_ARCH=x86_64 ;;
+  aarch64) COMPOSE_ARCH=aarch64 ;;
+  *) echo "unsupported architecture $(uname -m)"; exit 1 ;;
+esac
+COMPOSE_URL="https://github.com/docker/compose/releases/download/${docker_compose_version}/docker-compose-linux-$COMPOSE_ARCH"
+mkdir -p /usr/local/lib/docker/cli-plugins
+curl -fsSL -o /tmp/docker-compose "$COMPOSE_URL"
+curl -fsSL -o /tmp/docker-compose.sha256 "$COMPOSE_URL.sha256"
+(cd /tmp && echo "$(cut -d' ' -f1 docker-compose.sha256)  docker-compose" | sha256sum -c -)
+install -m 0755 /tmp/docker-compose /usr/local/lib/docker/cli-plugins/docker-compose
+docker compose version
+
+# ---------------------------------------------------------------- swap
+if [ "${swap_size_gb}" -gt 0 ] && [ ! -f /swapfile ]; then
+  dd if=/dev/zero of=/swapfile bs=1M count=$((${swap_size_gb} * 1024))
+  chmod 600 /swapfile
+  mkswap /swapfile
+  echo "/swapfile none swap sw 0 0" >> /etc/fstab
+  swapon /swapfile
+fi
+
+# ---------------------------------------------------------------- volumes
+# Volumes are attached after the instance starts, so wait for each one. Nitro instances show
+# EBS volumes as NVMe devices whose serial is the volume id; older types use the requested name.
+find_device() {
+  local volume_id="$1" requested="$2" nvme xen
+  nvme="/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_$${volume_id//-/}"
+  xen="/dev/xvd$${requested: -1}"
+  for _ in $(seq 1 120); do
+    for candidate in "$nvme" "$requested" "$xen"; do
+      if [ -b "$candidate" ]; then readlink -f "$candidate"; return 0; fi
+    done
+    sleep 5
+  done
+  echo "volume $volume_id did not appear" >&2
+  return 1
+}
+
+mount_volume() {
+  local volume_id="$1" requested="$2" mount_point="$3" device uuid
+  device="$(find_device "$volume_id" "$requested")"
+  if ! blkid "$device" >/dev/null 2>&1; then
+    mkfs.xfs "$device" # new, empty volume
+  fi
+  uuid="$(blkid -s UUID -o value "$device")"
+  mkdir -p "$mount_point"
+  grep -q "$uuid" /etc/fstab || echo "UUID=$uuid $mount_point xfs defaults,nofail 0 2" >> /etc/fstab
+  mountpoint -q "$mount_point" || mount "$mount_point"
+}
+
+mount_volume "${data_volume_id}" "${data_device}" "${data_mount_path}"
+%{ if log_volume_id != "" ~}
+mount_volume "${log_volume_id}" "${log_device}" "${log_dir}"
+%{ endif ~}
+mkdir -p "${data_mount_path}"/{postgres,redis,models,uploads,caddy} "${log_dir}"
+
+# ---------------------------------------------------------------- deploy files
+mkdir -p "$APP_DIR/bin"
+cat > "$APP_DIR/deploy.conf" <<CONF
+PROJECT=$PROJECT
+REGION=$REGION
+SSM_PREFIX=${ssm_prefix}
+DEPLOY_BUCKET=${deploy_bucket}
+APP_DIR=$APP_DIR
+CONF
+aws s3 cp --region "$REGION" "s3://${deploy_bucket}/deploy.sh" "$APP_DIR/bin/deploy.sh"
+chmod 0755 "$APP_DIR/bin/deploy.sh"
+
+cat > /etc/systemd/system/$PROJECT.service <<UNIT
+[Unit]
+Description=$PROJECT stack (docker compose)
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=$APP_DIR/bin/deploy.sh
+TimeoutStartSec=1800
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now $PROJECT.service

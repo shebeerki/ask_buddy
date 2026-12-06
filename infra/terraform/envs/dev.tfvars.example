@@ -1,0 +1,58 @@
+# Copy to dev.tfvars and fill in. A cheaper environment with local disk for uploads and logs.
+#   terraform init -backend-config=envs/dev.backend.hcl
+#   terraform apply -var-file=envs/dev.tfvars
+
+project_name      = "askbuddy"
+environment       = "dev"
+app_env           = "development"
+aws_region        = "ap-south-1"
+availability_zone = "ap-south-1a"
+
+vpc_cidr           = "10.10.0.0/16"
+public_subnet_cidr = "10.10.1.0/24"
+ingress_cidrs      = ["0.0.0.0/0"] # or your office/home range only
+
+instance_type          = "t3.large"
+architecture           = "x86_64"
+root_volume_size_gb    = 30
+swap_size_gb           = 2
+docker_compose_version = "v2.40.3"
+
+ebs_volume_type     = "gp3"
+data_volume_size_gb = 20
+data_mount_path     = "/data"
+
+upload_storage             = "local" # files on the data volume
+s3_uploads_versioning      = false
+s3_noncurrent_version_days = 7
+
+log_storage        = "local" # files on the root disk
+log_volume_size_gb = 10      # unused with log_storage = "local"
+log_dir_path       = "/var/log/askbuddy"
+log_file_max_mb    = 20
+log_file_backups   = 5
+
+final_snapshot_on_destroy = false
+snapshot_retention_days   = 3
+snapshot_time_utc         = "21:30"
+
+domain_name   = "example.com"
+app_subdomain = "dev"
+dns_ttl       = 60
+acme_email    = "admin@example.com"
+
+ecr_keep_images  = 5
+ecr_force_delete = true
+
+postgres_user   = "askbuddy"
+postgres_db     = "askbuddy"
+redis_maxmemory = "128mb"
+
+google_client_id = ""
+
+app_settings = {
+  LOG_LEVEL          = "DEBUG"
+  EMBEDDING_PROVIDER = "local"
+  ANTHROPIC_MODEL    = "claude-opus-5-5"
+  ANTHROPIC_EFFORT   = "low"
+}

@@ -24,3 +24,10 @@ dist/
 
 # Local scratch notes
 commands.txt
+
+# Terraform: provider binaries and state never go in git (the lock file does)
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example

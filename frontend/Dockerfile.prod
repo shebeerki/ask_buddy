@@ -1,0 +1,15 @@
+# Production image: the built frontend served by Caddy, which also proxies the API
+# (spec 006, ADR 0008). Build from the repository root:
+#   docker build -f frontend/Dockerfile.prod -t web .
+FROM node:22-alpine AS build
+WORKDIR /app
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
+COPY frontend/ ./
+# Empty: the browser calls the API on the same origin (https://<host>/api/...).
+ENV VITE_API_URL=""
+RUN npm run build
+
+FROM caddy:2-alpine
+COPY deploy/Caddyfile /etc/caddy/Caddyfile
+COPY --from=build /app/dist /srv

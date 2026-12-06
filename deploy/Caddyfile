@@ -1,0 +1,40 @@
+# HTTPS front door (spec 006, ADR 0008). Caddy gets and renews the Let's Encrypt certificate
+# for APP_DOMAIN itself and redirects http to https.
+{
+	email {$ACME_EMAIL}
+}
+
+{$APP_DOMAIN} {
+	encode zstd gzip
+
+	log {
+		output file /var/log/app/caddy-access.log {
+			roll_size 50MiB
+			roll_keep 10
+		}
+		format json
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		X-Frame-Options "SAMEORIGIN"
+		-Server
+	}
+
+	# API, SSE chat answers and the notifications WebSocket (Caddy proxies upgrades as is).
+	@api path /api/* /health
+	handle @api {
+		reverse_proxy backend:8000 {
+			flush_interval -1
+		}
+	}
+
+	# The single-page app: unknown paths fall back to index.html for the client router.
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+}

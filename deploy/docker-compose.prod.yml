@@ -1,0 +1,91 @@
+# Production stack on the EC2 instance (spec 006, ADR 0008). Started by
+# /opt/<project>/bin/deploy.sh, which writes .env next to this file from SSM Parameter Store
+# and sets IMAGE_TAG. Not for local use: see docker-compose.local.yml.
+#
+# Host paths (prepared by the instance's user data):
+#   ${DATA_DIR}  EBS data volume: postgres, redis, model cache, local uploads
+#   ${LOG_DIR}   EBS log volume (log_storage = "ebs") or a directory on the root disk
+
+name: ${PROJECT_NAME}
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+services:
+  db:
+    image: paradedb/paradedb:pg18
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - ${DATA_DIR}/postgres:/var/lib/postgresql/
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    logging: *logging
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "${REDIS_MAXMEMORY}", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - ${DATA_DIR}/redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    logging: *logging
+
+  backend:
+    image: ${ECR_REGISTRY}/${PROJECT_NAME}-${ENVIRONMENT}/backend:${IMAGE_TAG}
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
+      REDIS_URL: redis://redis:6379/0
+      HF_HOME: /models/huggingface
+      UPLOAD_DIR: /data/uploads
+      LOG_DIR: /var/log/app
+    volumes:
+      - ${DATA_DIR}/models:/models
+      - ${DATA_DIR}/uploads:/data/uploads
+      - ${LOG_DIR}:/var/log/app
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    logging: *logging
+
+  web:
+    image: ${ECR_REGISTRY}/${PROJECT_NAME}-${ENVIRONMENT}/web:${IMAGE_TAG}
+    restart: unless-stopped
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN}
+      ACME_EMAIL: ${ACME_EMAIL}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ${DATA_DIR}/caddy:/data
+      - ${LOG_DIR}:/var/log/app
+    depends_on:
+      backend:
+        condition: service_healthy
+    logging: *logging

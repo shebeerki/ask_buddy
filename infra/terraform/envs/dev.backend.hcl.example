@@ -1,0 +1,6 @@
+# Copy to dev.backend.hcl. The bucket is created once by hand (see infra/README.md).
+bucket       = "askbuddy-terraform-state-<account-id>"
+key          = "askbuddy/dev/terraform.tfstate"
+region       = "ap-south-1"
+encrypt      = true
+use_lockfile = true

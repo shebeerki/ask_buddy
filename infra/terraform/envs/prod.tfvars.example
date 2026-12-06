@@ -1,0 +1,58 @@
+# Copy to prod.tfvars and fill in. Every size and name is set here, not in the code.
+#   terraform init -backend-config=envs/prod.backend.hcl
+#   terraform apply -var-file=envs/prod.tfvars
+
+project_name      = "askbuddy"
+environment       = "prod"
+app_env           = "production"
+aws_region        = "ap-south-1"
+availability_zone = "ap-south-1a"
+
+vpc_cidr           = "10.20.0.0/16"
+public_subnet_cidr = "10.20.1.0/24"
+ingress_cidrs      = ["0.0.0.0/0"]
+
+instance_type          = "t3.large" # 8 GB: local embedding model + Postgres
+architecture           = "x86_64"
+root_volume_size_gb    = 30
+swap_size_gb           = 2
+docker_compose_version = "v2.40.3"
+
+ebs_volume_type     = "gp3"
+data_volume_size_gb = 50
+data_mount_path     = "/data"
+
+upload_storage             = "s3"
+s3_uploads_versioning      = true
+s3_noncurrent_version_days = 30
+
+log_storage        = "ebs"
+log_volume_size_gb = 20
+log_dir_path       = "/var/log/askbuddy"
+log_file_max_mb    = 50
+log_file_backups   = 10
+
+final_snapshot_on_destroy = true
+snapshot_retention_days   = 14
+snapshot_time_utc         = "21:30"
+
+domain_name   = "example.com" # your Route53 public hosted zone
+app_subdomain = "app"         # https://app.example.com ("" for the bare domain)
+dns_ttl       = 300
+acme_email    = "admin@example.com"
+
+ecr_keep_images  = 20
+ecr_force_delete = false
+
+postgres_user   = "askbuddy"
+postgres_db     = "askbuddy"
+redis_maxmemory = "256mb"
+
+google_client_id = ""
+
+app_settings = {
+  LOG_LEVEL          = "INFO"
+  EMBEDDING_PROVIDER = "local"
+  ANTHROPIC_MODEL    = "claude-opus-5-5"
+  ANTHROPIC_EFFORT   = "low"
+}

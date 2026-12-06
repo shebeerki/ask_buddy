@@ -1,7 +1,7 @@
 from pathlib import Path
 from typing import Literal
 
-from pydantic import PostgresDsn, SecretStr, computed_field, field_validator
+from pydantic import PostgresDsn, SecretStr, computed_field, field_validator, model_validator
 from pydantic_core import MultiHostUrl
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -70,10 +70,27 @@ class Settings(BaseSettings):
     ANTHROPIC_EFFORT: Literal["low", "medium", "high", "xhigh", "max"] = "low"
     ANTHROPIC_MAX_TOKENS: int = 8000
     ANTHROPIC_FALLBACKS: bool = True  # server-side refusal fallback (Claude API only)
-    CHAT_HISTORY_MESSAGES: int = 20  # earlier turns sent with each question
+    # Earlier messages sent with each question (spec 007). The window grows to MAX, then the
+    # oldest are dropped in steps of MAX - KEEP, so the prompt's start (and Claude's prompt
+    # cache) stays the same for many questions in a row.
+    CHAT_HISTORY_MAX_MESSAGES: int = 40
+    CHAT_HISTORY_KEEP_MESSAGES: int = 20
+    PROMPT_CACHE_ENABLED: bool = True  # cache_control on the last earlier message (ADR 0011)
     RETRIEVAL_CANDIDATES: int = 50  # top k from each of BM25 and vector search
     RETRIEVAL_TOP_N: int = 8  # chunks given to the model after RRF
     RRF_K: int = 60
+
+    @model_validator(mode="after")
+    def _history_window(self) -> "Settings":
+        keep, most = self.CHAT_HISTORY_KEEP_MESSAGES, self.CHAT_HISTORY_MAX_MESSAGES
+        if not 0 < keep < most:
+            raise ValueError("Need 0 < CHAT_HISTORY_KEEP_MESSAGES < CHAT_HISTORY_MAX_MESSAGES")
+        if (most - keep) % 2:
+            raise ValueError(
+                "CHAT_HISTORY_MAX_MESSAGES - CHAT_HISTORY_KEEP_MESSAGES must be even, "
+                "so a trimmed history starts with a question"
+            )
+        return self
 
     @field_validator("JWT_SECRET")
     @classmethod

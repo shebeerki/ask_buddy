@@ -62,18 +62,30 @@ class ChatRepository:
         )
         return list(rows.scalars().all())
 
-    async def recent_messages(self, session_id: uuid.UUID, limit: int) -> list[ChatMessage]:
-        """The last `limit` complete messages, oldest first: the context for the next turn."""
+    async def count_context_messages(self, session_id: uuid.UUID) -> int:
+        """How many messages can be context (everything but failed answers)."""
+        result = await self.session.execute(
+            select(func.count())
+            .select_from(ChatMessage)
+            .where(
+                ChatMessage.session_id == session_id,
+                ChatMessage.status != MessageStatus.failed.value,
+            )
+        )
+        return int(result.scalar_one())
+
+    async def context_messages(self, session_id: uuid.UUID, offset: int) -> list[ChatMessage]:
+        """Context messages from `offset` on, oldest first (spec 007: the batch-trimmed window)."""
         rows = await self.session.execute(
             select(ChatMessage)
             .where(
                 ChatMessage.session_id == session_id,
                 ChatMessage.status != MessageStatus.failed.value,
             )
-            .order_by(ChatMessage.id.desc())
-            .limit(limit)
+            .order_by(ChatMessage.id)
+            .offset(offset)
         )
-        return list(reversed(rows.scalars().all()))
+        return list(rows.scalars().all())
 
     async def add_message(
         self,

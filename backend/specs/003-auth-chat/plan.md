@@ -29,7 +29,7 @@ Spec: `./spec.md` · Decisions: [ADR 0003](../../docs/decisions/0003-per-user-do
 | GET | `/usage` | token totals per kind and model |
 
 ## Answer flow (`app/chat/service.py`)
-1. Save the question; load the last `CHAT_HISTORY_MESSAGES` (20) messages.
+1. Save the question; load the last `CHAT_HISTORY_MESSAGES` (20) messages. _Superseded by 007: a batch-trimmed window of up to `CHAT_HISTORY_MAX_MESSAGES` (40)._
 2. Embed the search text (question + previous question) while BM25 runs; then the vector
    branch; RRF in Python (`app/retrieval/hybrid.py`).
 3. Prompt: fixed system prompt (grounding, citations, document text is data), history as

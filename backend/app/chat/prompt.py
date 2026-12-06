@@ -1,8 +1,14 @@
 """Prompt construction for grounded answers (constitution rules 5 and 6)."""
 
 from html import escape
+from typing import Literal
 
-from anthropic.types.beta import BetaMessageParam
+from anthropic.types.beta import (
+    BetaAssistantMessageParam,
+    BetaMessageParam,
+    BetaTextBlockParam,
+    BetaUserMessageParam,
+)
 
 from app.db.models import ChatMessage, MessageRole
 from app.retrieval.hybrid import RankedChunk
@@ -39,21 +45,61 @@ def format_sources(chunks: list[RankedChunk]) -> str:
     return "<sources>\n" + "\n".join(parts) + "\n</sources>"
 
 
+def history_window_start(total: int, max_messages: int, keep_messages: int) -> int:
+    """Index of the first earlier message to send, out of `total` (spec 007, AC-2).
+
+    Up to `max_messages` are sent. Past that, the oldest are dropped in steps of
+    `max_messages - keep_messages`, so the start only moves once per step and every request
+    in between begins exactly like the one before: Claude's prompt cache can reuse it.
+    """
+    over = total - max_messages
+    if over <= 0:
+        return 0
+    step = max_messages - keep_messages
+    return -(-over // step) * step  # over rounded up to a whole number of steps
+
+
+def _message(
+    role: Literal["user", "assistant"], content: str | list[BetaTextBlockParam]
+) -> BetaMessageParam:
+    if role == "user":
+        user: BetaUserMessageParam = {"role": "user", "content": content}
+        return user
+    assistant: BetaAssistantMessageParam = {"role": "assistant", "content": content}
+    return assistant
+
+
 def build_messages(
-    history: list[ChatMessage], question: str, chunks: list[RankedChunk]
+    history: list[ChatMessage],
+    question: str,
+    chunks: list[RankedChunk],
+    *,
+    cache: bool = True,
 ) -> list[BetaMessageParam]:
     """Earlier turns as plain text (oldest first), then the new question with its sources.
-    Consecutive same-role turns (e.g. after a failed answer) are merged by the API."""
-    messages: list[BetaMessageParam] = []
-    for message in history:
-        if not message.content.strip():
-            continue
-        if message.role == MessageRole.user.value:
-            messages.append({"role": "user", "content": message.content})
-        else:
-            messages.append({"role": "assistant", "content": message.content})
-    while messages and messages[0]["role"] != "user":
-        messages.pop(0)  # the conversation sent to the API must start with a user turn
+    Consecutive same-role turns (e.g. after a failed answer) are merged by the API.
+
+    With `cache`, the last earlier message carries the cache breakpoint (ADR 0011). That is
+    the end of the part that repeats: the final message (sources + question) is new every
+    turn, and later turns store the question without its sources, so it never repeats.
+    """
+    turns: list[tuple[Literal["user", "assistant"], str]] = [
+        ("user" if m.role == MessageRole.user.value else "assistant", m.content)
+        for m in history
+        if m.content.strip()
+    ]
+    while turns and turns[0][0] != "user":
+        turns.pop(0)  # the conversation sent to the API must start with a user turn
+
+    messages = [_message(role, text) for role, text in turns]
+    if cache and turns:
+        role, text = turns[-1]
+        marked: BetaTextBlockParam = {
+            "type": "text",
+            "text": text,
+            "cache_control": {"type": "ephemeral"},
+        }
+        messages[-1] = _message(role, [marked])
     messages.append(
         {"role": "user", "content": f"{format_sources(chunks)}\n\nQuestion: {question}"}
     )

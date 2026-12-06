@@ -5,7 +5,7 @@ import { Navigate, NavLink, Outlet, useMatch, useNavigate } from "react-router-d
 import { useAuth } from "../auth/AuthProvider";
 import { Avatar, Logo, Spinner } from "../components/ui";
 import { api } from "../lib/api";
-import type { ChatSessionList, UsageTotal } from "../lib/types";
+import { totalInput, type ChatSessionList, type UsageTotal } from "../lib/types";
 
 export const SESSIONS_KEY = ["chat-sessions"] as const;
 
@@ -186,6 +186,26 @@ const KIND_LABEL: Record<UsageTotal["kind"], string> = {
   embed_document: "Document embeddings",
 };
 
+/** How much chat input came from Claude's prompt cache (spec 007). */
+function CacheLine({ usage }: { usage: UsageTotal }) {
+  const total = totalInput(usage);
+  const share = total > 0 ? Math.round((usage.cache_read_input_tokens / total) * 100) : 0;
+  return (
+    <div className="mt-1">
+      <div className="flex justify-between text-ink-3">
+        <span>From cache</span>
+        <span className="font-medium text-ink">{share}%</span>
+      </div>
+      <div className="mt-0.5 h-1.5 overflow-hidden rounded-full bg-surface-2" aria-hidden>
+        <div className="h-full rounded-full bg-success-ink/70" style={{ width: `${share}%` }} />
+      </div>
+      <div className="mt-0.5 text-ink-3">
+        {usage.cache_read_input_tokens.toLocaleString()} read · {usage.cache_creation_input_tokens.toLocaleString()} written
+      </div>
+    </div>
+  );
+}
+
 function UsagePanel({ onClose }: { onClose: () => void }) {
   const usage = useQuery({ queryKey: ["usage"], queryFn: () => api<UsageTotal[]>("/api/v1/usage") });
   const fmt = (n: number) => n.toLocaleString();
@@ -207,8 +227,9 @@ function UsagePanel({ onClose }: { onClose: () => void }) {
               <span className="text-ink-3">{u.calls} calls</span>
             </div>
             <div className="text-ink-3">
-              {u.model} · {fmt(u.input_tokens)} in{u.kind === "chat" && ` · ${fmt(u.output_tokens)} out`}
+              {u.model} · {fmt(totalInput(u))} in{u.kind === "chat" && ` · ${fmt(u.output_tokens)} out`}
             </div>
+            {u.kind === "chat" && <CacheLine usage={u} />}
           </li>
         ))}
       </ul>

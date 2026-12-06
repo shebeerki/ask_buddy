@@ -248,6 +248,10 @@ async def test_chat_streams_saves_history_and_usage(
     _, sent = chat_model.requests[-1]
     assert [m["role"] for m in sent] == ["user", "assistant", "user"]
     assert sent[0]["content"] == "How long do I have to ask for a refund?"
+    # Spec 007: the earlier answer carries the cache breakpoint; the new question doesn't.
+    marked: Any = sent[1]["content"]
+    assert marked[0]["cache_control"] == {"type": "ephemeral"}
+    assert isinstance(sent[2]["content"], str)
 
     detail = (await client.get(f"/api/v1/chat/sessions/{sid}", headers=auth(alice))).json()
     assert [m["role"] for m in detail["messages"]] == ["user", "assistant", "user", "assistant"]
@@ -260,6 +264,7 @@ async def test_chat_streams_saves_history_and_usage(
     totals = {t["kind"]: t for t in (await client.get("/api/v1/usage", headers=auth(alice))).json()}
     assert totals["chat"]["calls"] == 2
     assert totals["chat"]["output_tokens"] > 0
+    assert {"cache_read_input_tokens", "cache_creation_input_tokens"} <= totals["chat"].keys()
     assert totals["embed_query"]["calls"] == 2
 
     # Another user can't read, post to, or delete this chat.
@@ -486,3 +491,40 @@ async def test_deleted_mid_processing_is_superseded_not_failed(
             )
         ).scalar_one()
     assert chunks == 0
+
+
+async def test_chat_history_window_is_trimmed_in_batches(
+    client: httpx.AsyncClient,
+    emails: list[str],
+    fakes: tuple[FakeEmbedder, FakeChatModel],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Spec 007 AC-2 with a small window: up to 6 earlier messages, then the oldest are
+    dropped 4 at a time, so the start stays put for two questions in a row."""
+    _, chat_model = fakes
+    monkeypatch.setattr(settings, "CHAT_HISTORY_MAX_MESSAGES", 6)
+    monkeypatch.setattr(settings, "CHAT_HISTORY_KEEP_MESSAGES", 2)
+    user = await signup(client, emails)
+    sid = (await client.post("/api/v1/chat/sessions", headers=auth(user), json={})).json()["id"]
+
+    questions_sent = []
+    for n in range(1, 8):
+        response = await client.post(
+            f"/api/v1/chat/sessions/{sid}/messages", headers=auth(user), json={"content": f"q{n}"}
+        )
+        assert sse_events(response.text)[-1][0] == "done"
+        _, sent = chat_model.requests[-1]
+        contents: list[Any] = [m["content"] for m in sent[:-1]]
+        earlier = [c if isinstance(c, str) else c[0]["text"] for c in contents]
+        assert all(text == chat_model.answer for text in earlier[1::2])  # q, answer, q, answer
+        questions_sent.append(earlier[0::2])
+
+    assert questions_sent == [
+        [],
+        ["q1"],
+        ["q1", "q2"],
+        ["q1", "q2", "q3"],  # 6 earlier messages: the maximum
+        ["q3", "q4"],  # 8 → first 4 dropped at once
+        ["q3", "q4", "q5"],  # same start: the cached prefix is reused
+        ["q5", "q6"],  # 12 → next 4 dropped
+    ]

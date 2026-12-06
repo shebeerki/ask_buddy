@@ -7,7 +7,15 @@ import remarkGfm from "remark-gfm";
 import { Alert, Spinner } from "../components/ui";
 import { ApiError, api } from "../lib/api";
 import { streamChat } from "../lib/sse";
-import type { ChatSession, ChatSessionDetail, ChatSessionList, DocumentList, Source, TurnUsage } from "../lib/types";
+import {
+  totalInput,
+  type ChatSession,
+  type ChatSessionDetail,
+  type ChatSessionList,
+  type DocumentList,
+  type Source,
+  type TurnUsage,
+} from "../lib/types";
 import { SESSIONS_KEY } from "./AppLayout";
 
 interface UiMessage {
@@ -351,7 +359,9 @@ function AssistantMessage({ message }: { message: UiMessage }) {
         {message.usage && (
           <p className="mt-2 text-[11px] text-ink-3">
             {message.usage.time_to_first_token_ms !== null && `First word in ${(message.usage.time_to_first_token_ms / 1000).toFixed(1)}s · `}
-            {message.usage.input_tokens.toLocaleString()} in / {message.usage.output_tokens.toLocaleString()} out tokens
+            {totalInput(message.usage).toLocaleString()} in
+            {message.usage.cache_read_input_tokens > 0 && ` (${message.usage.cache_read_input_tokens.toLocaleString()} cached)`} /{" "}
+            {message.usage.output_tokens.toLocaleString()} out tokens
           </p>
         )}
       </div>

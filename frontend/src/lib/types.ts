@@ -83,6 +83,7 @@ export interface TurnUsage {
   input_tokens: number;
   output_tokens: number;
   cache_read_input_tokens: number;
+  cache_creation_input_tokens: number;
   time_to_first_token_ms: number | null;
   total_ms: number;
 }
@@ -94,4 +95,10 @@ export interface UsageTotal {
   input_tokens: number;
   output_tokens: number;
   cache_read_input_tokens: number;
+  cache_creation_input_tokens: number;
+}
+
+/** All input tokens of a call: the API's `input_tokens` excludes cache reads and writes. */
+export function totalInput(u: { input_tokens: number; cache_read_input_tokens: number; cache_creation_input_tokens: number }) {
+  return u.input_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens;
 }

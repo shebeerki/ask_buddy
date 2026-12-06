@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.chat.prompt import (
     SYSTEM_PROMPT,
     build_messages,
+    history_window_start,
     retrieval_query,
     session_title,
     source_payload,
@@ -61,7 +62,13 @@ class ChatService:
         # 1. Save the question and load the context (earlier turns).
         async with self.session_factory() as session, session.begin():
             repo = ChatRepository(session)
-            history = await repo.recent_messages(session_id, settings.CHAT_HISTORY_MESSAGES)
+            # Batch-trimmed window, so consecutive requests share a cacheable prefix (spec 007).
+            start = history_window_start(
+                await repo.count_context_messages(session_id),
+                settings.CHAT_HISTORY_MAX_MESSAGES,
+                settings.CHAT_HISTORY_KEEP_MESSAGES,
+            )
+            history = await repo.context_messages(session_id, start)
             user_message = await repo.add_message(session_id, MessageRole.user, question)
             chat = await repo.get_session(user_id, session_id)
             title = chat.title if chat else ""
@@ -95,7 +102,9 @@ class ChatService:
         )
 
         # 3. Stream the answer. Whatever happens, save what was generated and its usage.
-        messages = build_messages(history, question, retrieval.chunks)
+        messages = build_messages(
+            history, question, retrieval.chunks, cache=settings.PROMPT_CACHE_ENABLED
+        )
         usage = ChatUsage(model=self.chat_model.model)
         parts: list[str] = []
         status = MessageStatus.interrupted  # until the stream finishes
@@ -131,6 +140,7 @@ class ChatService:
                     "input_tokens": usage.input_tokens,
                     "output_tokens": usage.output_tokens,
                     "cache_read_input_tokens": usage.cache_read_input_tokens,
+                    "cache_creation_input_tokens": usage.cache_creation_input_tokens,
                     "time_to_first_token_ms": usage.time_to_first_token_ms,
                     "total_ms": int((time.perf_counter() - started) * 1000),
                 },

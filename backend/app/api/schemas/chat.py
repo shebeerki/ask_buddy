@@ -52,6 +52,7 @@ class UsageTotalOut(BaseModel):
     kind: str
     model: str
     calls: int
-    input_tokens: int
+    input_tokens: int  # uncached input only; total input = this + cache read + cache write
     output_tokens: int
     cache_read_input_tokens: int
+    cache_creation_input_tokens: int

@@ -20,6 +20,7 @@ class UsageTotals:
     input_tokens: int
     output_tokens: int
     cache_read_input_tokens: int
+    cache_creation_input_tokens: int
 
 
 class UsageRepository:
@@ -56,6 +57,7 @@ class UsageRepository:
                 func.coalesce(func.sum(LlmUsage.input_tokens), 0),
                 func.coalesce(func.sum(LlmUsage.output_tokens), 0),
                 func.coalesce(func.sum(LlmUsage.cache_read_input_tokens), 0),
+                func.coalesce(func.sum(LlmUsage.cache_creation_input_tokens), 0),
             )
             .where(LlmUsage.user_id == user_id)
             .group_by(LlmUsage.kind, LlmUsage.model)
@@ -68,9 +70,10 @@ class UsageRepository:
                 calls=int(calls),
                 input_tokens=int(inp),
                 output_tokens=int(out),
-                cache_read_input_tokens=int(cache),
+                cache_read_input_tokens=int(read),
+                cache_creation_input_tokens=int(write),
             )
-            for kind, model, calls, inp, out, cache in rows.all()
+            for kind, model, calls, inp, out, read, write in rows.all()
         ]
 
 

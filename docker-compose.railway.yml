@@ -1,0 +1,96 @@
+# The Railway topology, runnable locally: the same four Dockerfiles, variables and volumes
+# that backend/docs/deploy-railway.md sets up on Railway. Use it to check a change before pushing.
+#
+#   docker compose -f docker-compose.railway.yml up --build
+#   open http://localhost:8080          (everything goes through the web service)
+#
+# Needs in ./.env or the shell: JWT_SECRET, POSTGRES_PASSWORD, REDIS_PASSWORD, ANTHROPIC_API_KEY,
+# and VOYAGE_API_KEY for EMBEDDING_PROVIDER=voyage (the Railway default; `local` needs ~3 GB RAM).
+#
+# On Railway each service is built from its own root directory:
+#   db -> /db · redis -> /redis · backend -> /backend · web -> /frontend (Dockerfile.railway)
+# and the service names below become the private hostnames (<name>.railway.internal).
+
+name: hybrid_rag_railway
+
+services:
+  db:
+    build: ./db
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-askbuddy}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-askbuddy}
+    volumes:
+      - dbdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    build: ./redis
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD}
+      REDIS_MAXMEMORY: 64mb
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  backend:
+    build: ./backend
+    environment:
+      PORT: "8000"
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: ${POSTGRES_USER:-askbuddy}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-askbuddy}
+      REDIS_URL: redis://default:${REDIS_PASSWORD}@redis:6379/0
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET (openssl rand -hex 32)}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-voyage}
+      VOYAGE_API_KEY: ${VOYAGE_API_KEY:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      # One public origin, the web service. On Railway these are https://<web domain>.
+      FRONTEND_URL: ${PUBLIC_URL:-http://localhost:8080}
+      CORS_ORIGINS: ${PUBLIC_URL:-http://localhost:8080}
+      GOOGLE_REDIRECT_URI: ${PUBLIC_URL:-http://localhost:8080}/api/v1/auth/google/callback
+      # Railway allows one volume per service: mounted at /data for uploads and the model cache.
+      UPLOAD_DIR: /data/uploads
+      HF_HOME: /data/huggingface
+    volumes:
+      - backenddata:/data
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  web:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.railway
+    environment:
+      PORT: "8080"
+      BACKEND_URL: http://backend:8000
+    ports:
+      - "127.0.0.1:${WEB_PORT:-8080}:8080"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  dbdata:
+  redisdata:
+  backenddata:

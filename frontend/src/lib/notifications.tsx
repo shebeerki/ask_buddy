@@ -36,7 +36,12 @@ type ServerMessage =
 
 const LiveContext = createContext<LiveStatus>("offline");
 
-const WS_URL = `${API_URL.replace(/^http/, "ws")}/api/v1/notifications/ws`;
+// With an empty API_URL (production: API on the page's own origin) build an absolute URL;
+// relative WebSocket URLs aren't supported by every browser.
+const WS_BASE = API_URL
+  ? API_URL.replace(/^http/, "ws")
+  : `${window.location.protocol === "https:" ? "wss" : "ws"}://${window.location.host}`;
+const WS_URL = `${WS_BASE}/api/v1/notifications/ws`;
 const lastIdKey = (userId: string) => `${STORAGE_PREFIX}notifications.last-id.${userId}`;
 
 export function NotificationsProvider({ children }: { children: ReactNode }) {

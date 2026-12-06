@@ -1,0 +1,21 @@
+# Web service for Railway: the built app served by Caddy, which also proxies /api (REST,
+# SSE chat and the notifications WebSocket) to the backend over Railway's private network.
+# The browser only ever talks to this one origin, so there is no CORS and the backend needs
+# no public domain.
+#
+# Railway: root directory /frontend, variable RAILWAY_DOCKERFILE_PATH=Dockerfile.railway.
+# Runtime variables:
+#   PORT         injected by Railway (default 8080)
+#   BACKEND_URL  e.g. http://${{backend.RAILWAY_PRIVATE_DOMAIN}}:8000
+FROM node:22-alpine AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY . .
+# Empty: the browser calls the API on its own origin (https://<domain>/api/...).
+ENV VITE_API_URL=""
+RUN npm run build
+
+FROM caddy:2-alpine
+COPY Caddyfile.railway /etc/caddy/Caddyfile
+COPY --from=build /app/dist /srv

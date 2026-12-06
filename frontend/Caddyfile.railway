@@ -1,0 +1,31 @@
+# Railway terminates HTTPS at its edge and forwards plain HTTP to {$PORT}.
+{
+	auto_https off
+	admin off
+}
+
+:{$PORT:8080} {
+	encode zstd gzip
+
+	header {
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		X-Frame-Options "SAMEORIGIN"
+		-Server
+	}
+
+	# API, SSE chat answers and the notifications WebSocket (upgrades are proxied as is).
+	@api path /api/* /health
+	handle @api {
+		reverse_proxy {$BACKEND_URL:http://backend:8000} {
+			flush_interval -1
+		}
+	}
+
+	# The single-page app: unknown paths fall back to index.html for the client router.
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+}

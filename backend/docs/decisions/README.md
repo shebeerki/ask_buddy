@@ -20,3 +20,4 @@ after their code and are still `Proposed`: accepting them is a task in their spe
 | 0006 | [Push notifications over a WebSocket, stored in Redis](0006-notifications-websocket-redis.md) | Proposed | 2026-12-04 | 004 |
 | 0007 | [Replace in place, keep the embedding cache, supersede stale runs](0007-keep-embedding-cache-on-replace-and-delete.md) | Proposed | 2026-12-05 | 005 |
 | 0011 | [Cache chat history with one breakpoint and batch-trimmed history](0011-prompt-caching-chat-history.md) | Proposed | 2026-12-06 | 007 |
+| 0012 | [Host on Railway: four Dockerfile services, one public origin](0012-host-on-railway.md) | Proposed | 2026-12-06 | 008 |

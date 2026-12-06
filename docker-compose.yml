@@ -49,6 +49,8 @@ services:
   backend:
     build:
       context: ./backend
+      args:
+        DEV_DEPS: "true"   # pytest, ruff, mypy inside the dev container
     restart: unless-stopped
     environment:
       # These override backend/.env. The database credentials are the same values the `db`

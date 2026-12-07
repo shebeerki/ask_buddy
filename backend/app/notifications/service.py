@@ -9,12 +9,14 @@ Redis is a delivery cache, not the source of truth: document status lives in Pos
 UI reloads it whenever the socket (re)connects.
 """
 
+import asyncio
 import json
 import logging
 import re
 import uuid
 from datetime import UTC, datetime
 from typing import Any, Protocol
+from urllib.parse import urlsplit
 
 import redis.asyncio as redis
 from redis.exceptions import RedisError
@@ -101,13 +103,45 @@ class _State:
 state = _State()
 
 
-async def connect() -> None:
-    """Called from the app lifespan: the client belongs to the running event loop."""
-    state.client = redis.from_url(settings.REDIS_URL, decode_responses=True)
-    try:
-        await state.client.ping()
-    except RedisError:
-        logger.exception("redis unreachable; notifications are disabled until it is back")
+CONNECT_ATTEMPTS = 5
+
+
+def redis_target(url: str) -> str:
+    """Where a Redis URL points, without its password: safe to log."""
+    parts = urlsplit(url)
+    auth = "with password" if parts.password else "no password"
+    return f"{parts.hostname}:{parts.port or 6379}{parts.path or '/0'} ({auth})"
+
+
+async def connect(attempts: int = CONNECT_ATTEMPTS) -> None:
+    """Called from the app lifespan: the client belongs to the running event loop.
+
+    Never fails the startup. A private network can take a moment after a container boots,
+    so the first check is retried (about 10 s in all). If Redis is still unreachable the
+    client is kept anyway: it reconnects on the next call, so notifications start working
+    as soon as Redis is back.
+    """
+    target = redis_target(settings.REDIS_URL)
+    state.client = redis.from_url(
+        settings.REDIS_URL,
+        decode_responses=True,
+        socket_connect_timeout=5,  # fail fast on a wrong host; no read timeout (XREAD BLOCK)
+        health_check_interval=30,  # re-check idle pooled connections before reuse
+    )
+    for attempt in range(1, attempts + 1):
+        try:
+            await state.client.ping()
+        except RedisError as exc:
+            if attempt == attempts:
+                logger.error(
+                    "redis unreachable; notifications resume when it is back",
+                    extra={"redis": target, "error": f"{type(exc).__name__}: {exc}"},
+                )
+                return
+            await asyncio.sleep(attempt)  # 1, 2, 3, 4 s
+        else:
+            logger.info("redis connected", extra={"redis": target, "attempts": attempt})
+            return
 
 
 async def close() -> None:

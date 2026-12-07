@@ -1,6 +1,6 @@
 # 0005. Embed locally with voyage-4-nano
 
-- Status: Proposed
+- Status: Superseded by [ADR 0013](0013-embed-via-voyage-api.md) (2026-12-07)
 - Date: 2026-12-04
 - Related: `app/llm/embeddings.py` (`LocalEmbedder`), `app/config.py`, spec 002 (open
   question "Embedding provider and dimension")

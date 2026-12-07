@@ -22,10 +22,12 @@ Railway's limits (docs.railway.com, checked 2026-12-06):
 | Trial | $5 one-time, 30 days | **Yes, to try it**: 5 services, 3 volumes, 1 GB RAM per service, 0.5 GB per volume. Use `EMBEDDING_PROVIDER=voyage` (the local model needs ~3 GB) |
 | Hobby | $5/month incl. $5 usage | **Yes**: 5 GB volumes, no sleeping. Usage is billed at about $10 per GB of RAM per month |
 
-Embeddings: `voyage` (Voyage's API, needs `VOYAGE_API_KEY`) keeps the backend at about
-0.4 GB of RAM. `local` (voyage-4-nano in the backend) works on Hobby but holds 2–3 GB of RAM,
-roughly $20–30 a month at Railway's rates. Changing provider later means re-indexing
-documents (their vectors come from a different model).
+Embeddings come from Voyage's API (`voyage-4`, ADR 0013; needs `VOYAGE_API_KEY`), which keeps
+the backend at about 0.4 GB of RAM. Voyage gives every account 200M free tokens, then
+voyage-4 costs $0.06 per million tokens (`EMBEDDING_MODEL=voyage-4-lite`: $0.02). `local`
+(voyage-4-nano in the backend) works on Hobby but holds 2–3 GB of RAM, roughly $20–30 a month
+at Railway's rates. All voyage-4 models produce compatible vectors, so switching among them
+needs no re-indexing.
 
 ## 2. Create the project
 
@@ -78,6 +80,7 @@ REDIS_URL=redis://default:${{redis.REDIS_PASSWORD}}@${{redis.RAILWAY_PRIVATE_DOM
 JWT_SECRET=<random>
 ANTHROPIC_API_KEY=<your key>
 EMBEDDING_PROVIDER=voyage
+EMBEDDING_MODEL=voyage-4
 VOYAGE_API_KEY=<your key>
 FRONTEND_URL=https://${{web.RAILWAY_PUBLIC_DOMAIN}}
 CORS_ORIGINS=https://${{web.RAILWAY_PUBLIC_DOMAIN}}

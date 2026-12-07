@@ -12,8 +12,9 @@
 #
 # Values are read from ./.env when present (see .env.example). Needed for real use:
 #   ANTHROPIC_API_KEY   answers (also read from backend/.env if set there)
-# Embeddings run locally with voyage-4-nano (no key). The first start downloads the model
-# (~700 MB) into the hf_models volume; uploads wait until it has loaded.
+# Embeddings come from the Voyage AI API (voyage-4; set VOYAGE_API_KEY, ADR 0013).
+# EMBEDDING_PROVIDER=local runs voyage-4-nano in the backend instead (no key, ~3 GB RAM;
+# the first start downloads ~700 MB into the hf_models volume).
 # Optional: GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET for "Continue with Google".
 #
 # Stop:            docker compose -f docker-compose.local.yml down
@@ -71,8 +72,9 @@ services:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-opus-5-5}
       ANTHROPIC_EFFORT: ${ANTHROPIC_EFFORT:-low}
-      # local = voyage-4-nano running in the backend (no key; ~700 MB download on first start)
-      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-local}
+      # voyage = Voyage AI API (needs VOYAGE_API_KEY); local = voyage-4-nano in the backend
+      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-voyage}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-voyage-4}
       HF_HOME: /models/huggingface
       VOYAGE_API_KEY: ${VOYAGE_API_KEY:-}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}

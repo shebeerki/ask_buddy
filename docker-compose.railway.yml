@@ -5,7 +5,7 @@
 #   open http://localhost:8080          (everything goes through the web service)
 #
 # Needs in ./.env or the shell: JWT_SECRET, POSTGRES_PASSWORD, REDIS_PASSWORD, ANTHROPIC_API_KEY,
-# and VOYAGE_API_KEY for EMBEDDING_PROVIDER=voyage (the Railway default; `local` needs ~3 GB RAM).
+# and VOYAGE_API_KEY (embeddings via the Voyage API, voyage-4; `local` needs ~3 GB RAM).
 #
 # On Railway each service is built from its own root directory:
 #   db -> /db · redis -> /redis · backend -> /backend · web -> /frontend (Dockerfile.railway)
@@ -54,6 +54,7 @@ services:
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET (openssl rand -hex 32)}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-voyage}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-voyage-4}
       VOYAGE_API_KEY: ${VOYAGE_API_KEY:-}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}

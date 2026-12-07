@@ -5,7 +5,7 @@
 #   ./.env                  (values below; never commit it)
 #
 # ./.env needs at least:  POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_DB, JWT_SECRET,
-#   ANTHROPIC_API_KEY (embeddings run locally with voyage-4-nano), and optionally
+#   ANTHROPIC_API_KEY, VOYAGE_API_KEY (embeddings: Voyage API, voyage-4), and optionally
 #   GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET for "Continue with Google".
 #
 # Run:   docker compose up --build      (the backend applies migrations on start)
@@ -63,8 +63,10 @@ services:
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in ./.env (openssl rand -hex 32)}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-opus-5-5}
-      # local = voyage-4-nano running in the backend (no key; ~700 MB download on first start)
-      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-local}
+      # voyage = Voyage AI API (needs VOYAGE_API_KEY; ADR 0013)
+      # local  = voyage-4-nano in the backend (no key; ~3 GB RAM, ~700 MB download)
+      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-voyage}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-voyage-4}
       HF_HOME: /models/huggingface
       VOYAGE_API_KEY: ${VOYAGE_API_KEY:-}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}

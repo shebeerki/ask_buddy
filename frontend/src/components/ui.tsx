@@ -104,18 +104,26 @@ export function Modal({
       onClose={onClose}
       onClick={(e) => e.target === ref.current && onClose()}
       className={`m-auto w-[calc(100%-2rem)] rounded-3xl border border-line bg-surface p-0 text-ink shadow-lift backdrop:bg-black/40 backdrop:backdrop-blur-sm ${
-        size === "xl" ? "h-[calc(100dvh-4rem)] max-w-5xl" : "max-w-md"
+        size === "xl"
+          ? // Phones: a full-screen sheet. Larger screens: a big centred window.
+            "h-[calc(100dvh-4rem)] max-w-5xl max-sm:m-0 max-sm:h-dvh max-sm:max-h-none max-sm:w-full max-sm:max-w-none max-sm:rounded-none max-sm:border-0 2xl:max-w-6xl"
+          : "max-w-md"
       }`}
     >
       {open && (
         <div className="flex h-full flex-col">
-          <div className="flex items-start gap-3 border-b border-line px-5 py-4">
+          {/* On phones the actions wrap onto their own row, so the title keeps the full width. */}
+          <div className="flex flex-wrap items-start gap-x-3 gap-y-2 border-b border-line px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-3 sm:flex-nowrap sm:px-5 sm:py-4">
             <div className="min-w-0 flex-1">
               <h2 className="truncate font-display text-lg font-semibold tracking-tight">{title}</h2>
               {subtitle && <div className="mt-0.5 text-xs text-ink-3">{subtitle}</div>}
             </div>
-            {actions}
-            <button onClick={onClose} className="rounded-lg p-1.5 text-ink-3 hover:bg-surface-2 hover:text-ink" aria-label="Close">
+            {actions && <div className="order-last w-full sm:order-none sm:w-auto">{actions}</div>}
+            <button
+              onClick={onClose}
+              className="grid size-9 place-items-center rounded-lg text-ink-3 hover:bg-surface-2 hover:text-ink sm:size-8"
+              aria-label="Close"
+            >
               <X className="size-4" />
             </button>
           </div>

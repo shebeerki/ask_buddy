@@ -41,9 +41,9 @@ export default function DocumentsPage() {
 
   return (
     <div className="scrollbar-thin flex-1 overflow-y-auto">
-      <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6">
-        <div className="flex items-center justify-between gap-4">
-          <h1 className="font-display text-3xl font-semibold tracking-tight">Your library</h1>
+      <div className="mx-auto max-w-5xl px-3 py-5 sm:px-6 sm:py-8 2xl:max-w-6xl">
+        <div className="flex flex-col items-start gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+          <h1 className="font-display text-2xl font-semibold tracking-tight sm:text-3xl">Your library</h1>
           <LiveBadge status={live} onRefresh={() => queryClient.invalidateQueries({ queryKey: ["documents"] })} />
         </div>
         <p className="mt-1 text-sm text-ink-2">
@@ -53,7 +53,7 @@ export default function DocumentsPage() {
 
         <UploadZone onUploaded={() => queryClient.invalidateQueries({ queryKey: ["documents"] })} />
 
-        <div className="mt-8 overflow-hidden rounded-2xl border border-line bg-surface shadow-soft">
+        <div className="mt-6 overflow-hidden rounded-2xl border border-line bg-surface shadow-soft sm:mt-8">
           {documents.isLoading ? (
             <div className="flex justify-center p-12">
               <Spinner className="size-5 text-ink-3" />
@@ -74,15 +74,30 @@ export default function DocumentsPage() {
               </p>
             </div>
           ) : (
-            <table className="w-full text-sm">
+            <>
+            {/* Phones: one card per document. */}
+            <ul className="divide-y divide-line md:hidden">
+              {documents.data?.items.map((d) => (
+                <DocCard
+                  key={d.id}
+                  doc={d}
+                  replacing={replace.target === d.id}
+                  onView={() => setViewing(d)}
+                  onReplace={() => replace.pick(d)}
+                  onDelete={() => setDeleting(d)}
+                />
+              ))}
+            </ul>
+            {/* From 768 px: a table; the Name column takes the free width, more columns as space allows. */}
+            <table className="hidden w-full text-sm md:table">
               <thead className="bg-surface-2 text-left text-xs tracking-wide text-ink-3 uppercase">
                 <tr>
                   <th className="px-4 py-3 font-medium">Name</th>
-                  <th className="hidden px-4 py-3 font-medium sm:table-cell">Type</th>
-                  <th className="hidden px-4 py-3 font-medium md:table-cell">Size</th>
+                  <th className="hidden px-4 py-3 font-medium lg:table-cell">Type</th>
+                  <th className="hidden px-4 py-3 font-medium lg:table-cell">Size</th>
                   <th className="px-4 py-3 font-medium">Status</th>
-                  <th className="hidden px-4 py-3 text-right font-medium sm:table-cell">Passages</th>
-                  <th className="hidden px-4 py-3 font-medium lg:table-cell">Uploaded</th>
+                  <th className="px-4 py-3 text-right font-medium">Passages</th>
+                  <th className="hidden px-4 py-3 font-medium xl:table-cell">Uploaded</th>
                   <th className="px-4 py-3 text-right font-medium">
                     <span className="sr-only">Actions</span>
                   </th>
@@ -101,6 +116,7 @@ export default function DocumentsPage() {
                 ))}
               </tbody>
             </table>
+            </>
           )}
         </div>
 
@@ -174,7 +190,8 @@ function Row({
 }) {
   return (
     <tr className="align-top transition hover:bg-surface-2/60">
-      <td className="max-w-0 px-4 py-3">
+      {/* w-full + max-w-0: the column takes the remaining width and long names truncate. */}
+      <td className="w-full max-w-0 px-4 py-3">
         <div className="flex items-center gap-2.5">
           <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-brand-soft text-brand-ink">
             <FileText className="size-4" />
@@ -188,31 +205,80 @@ function Row({
           </div>
         </div>
       </td>
-      <td className="hidden px-4 py-3 text-ink-2 sm:table-cell">{typeLabel(doc.mime_type)}</td>
-      <td className="hidden px-4 py-3 text-ink-2 md:table-cell">{formatSize(doc.size_bytes)}</td>
-      <td className="px-4 py-3">
+      <td className="hidden px-4 py-3 whitespace-nowrap text-ink-2 lg:table-cell">{typeLabel(doc.mime_type)}</td>
+      <td className="hidden px-4 py-3 whitespace-nowrap text-ink-2 lg:table-cell">{formatSize(doc.size_bytes)}</td>
+      <td className="px-4 py-3 whitespace-nowrap">
         <StatusBadge status={doc.status} />
       </td>
-      <td className="hidden px-4 py-3 text-right text-ink-2 tabular-nums sm:table-cell">
+      <td className="px-4 py-3 text-right text-ink-2 tabular-nums">
         {doc.status === "indexed" ? doc.chunk_count : "–"}
       </td>
-      <td className="hidden px-4 py-3 whitespace-nowrap text-ink-2 lg:table-cell">
+      <td className="hidden px-4 py-3 whitespace-nowrap text-ink-2 xl:table-cell">
         {new Date(doc.created_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
       </td>
       <td className="px-3 py-2.5">
-        <div className="flex justify-end gap-0.5">
-          <IconButton label={`View ${doc.filename}`} onClick={onView}>
-            <Eye className="size-4" />
-          </IconButton>
-          <IconButton label={`Replace ${doc.filename} with a new version`} onClick={onReplace} disabled={replacing}>
-            {replacing ? <Spinner /> : <FilePen className="size-4" />}
-          </IconButton>
-          <IconButton label={`Delete ${doc.filename}`} onClick={onDelete} danger>
-            <Trash2 className="size-4" />
-          </IconButton>
-        </div>
+        <RowActions doc={doc} replacing={replacing} onView={onView} onReplace={onReplace} onDelete={onDelete} />
       </td>
     </tr>
+  );
+}
+
+type RowProps = {
+  doc: DocumentItem;
+  replacing: boolean;
+  onView: () => void;
+  onReplace: () => void;
+  onDelete: () => void;
+};
+
+function RowActions({ doc, replacing, onView, onReplace, onDelete }: RowProps) {
+  return (
+    <div className="flex justify-end gap-0.5">
+      <IconButton label={`View ${doc.filename}`} onClick={onView}>
+        <Eye className="size-4" />
+      </IconButton>
+      <IconButton label={`Replace ${doc.filename} with a new version`} onClick={onReplace} disabled={replacing}>
+        {replacing ? <Spinner /> : <FilePen className="size-4" />}
+      </IconButton>
+      <IconButton label={`Delete ${doc.filename}`} onClick={onDelete} danger>
+        <Trash2 className="size-4" />
+      </IconButton>
+    </div>
+  );
+}
+
+/** A document on a phone: name on its own line, details and actions below. */
+function DocCard({ doc, replacing, onView, onReplace, onDelete }: RowProps) {
+  return (
+    <li className="px-3 py-3">
+      <div className="flex items-start gap-3">
+        <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-brand-soft text-brand-ink">
+          <FileText className="size-4" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-sm font-semibold" title={doc.filename}>
+            {doc.filename}
+          </div>
+          {doc.title && doc.title !== doc.filename && <div className="truncate text-xs text-ink-3">{doc.title}</div>}
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-3">
+            <StatusBadge status={doc.status} />
+            <span>{typeLabel(doc.mime_type)}</span>
+            <span aria-hidden>·</span>
+            <span>{formatSize(doc.size_bytes)}</span>
+            {doc.status === "indexed" && (
+              <>
+                <span aria-hidden>·</span>
+                <span>{doc.chunk_count} passages</span>
+              </>
+            )}
+          </div>
+          {doc.status === "failed" && doc.error && <div className="mt-1 text-xs text-danger-ink">{doc.error}</div>}
+        </div>
+      </div>
+      <div className="mt-1 -mr-1">
+        <RowActions doc={doc} replacing={replacing} onView={onView} onReplace={onReplace} onDelete={onDelete} />
+      </div>
+    </li>
   );
 }
 
@@ -339,7 +405,7 @@ function IconButton({
       disabled={disabled}
       aria-label={label}
       title={label}
-      className={`grid size-8 place-items-center rounded-lg text-ink-3 transition disabled:opacity-50 ${
+      className={`grid size-10 place-items-center rounded-lg text-ink-3 transition disabled:opacity-50 md:size-8 ${
         danger ? "hover:bg-danger-soft hover:text-danger-ink" : "hover:bg-surface-2 hover:text-ink"
       }`}
     >

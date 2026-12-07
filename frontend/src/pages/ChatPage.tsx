@@ -215,7 +215,7 @@ export default function ChatPage() {
         }}
         className="scrollbar-thin flex-1 overflow-y-auto"
       >
-        <div className="mx-auto w-full max-w-3xl px-4 py-8 sm:px-6">
+        <div className="mx-auto w-full max-w-3xl px-3 py-5 sm:px-6 sm:py-8 2xl:max-w-4xl">
           {loadingHistory && (
             <div className="flex justify-center py-20">
               <Spinner className="size-6 text-ink-3" />
@@ -227,7 +227,7 @@ export default function ChatPage() {
             {messages.map((m) =>
               m.role === "user" ? (
                 <div key={m.key} className="flex animate-rise justify-end">
-                  <div className="max-w-[85%] rounded-2xl rounded-br-md bg-peach-soft px-4 py-2.5 text-[15px] whitespace-pre-wrap text-ink">
+                  <div className="max-w-[88%] rounded-2xl rounded-br-md bg-peach-soft px-4 py-2.5 text-[15px] break-words whitespace-pre-wrap text-ink sm:max-w-[85%]">
                     {m.content}
                   </div>
                 </div>
@@ -315,10 +315,16 @@ function AssistantMessage({ message }: { message: UiMessage }) {
           </div>
         )}
         {message.content && (
-          <div className="prose prose-study max-w-none text-[15px] leading-7 prose-headings:font-display prose-headings:font-semibold prose-code:rounded prose-code:bg-surface-2 prose-code:px-1 prose-code:py-0.5 prose-code:font-medium prose-code:before:content-none prose-code:after:content-none prose-pre:ring-1 prose-pre:ring-line">
+          <div className="prose prose-study max-w-none text-[15px] leading-7 prose-headings:font-display prose-headings:font-semibold prose-code:rounded prose-code:bg-surface-2 prose-code:px-1 prose-code:py-0.5 prose-code:font-medium prose-code:before:content-none prose-code:after:content-none prose-pre:ring-1 prose-pre:ring-line break-words prose-pre:overflow-x-auto prose-pre:bg-surface-2 prose-pre:text-ink [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_pre_code]:font-normal [&_pre_code]:text-inherit">
             <Markdown
               remarkPlugins={[remarkGfm]}
               components={{
+                // Wide tables scroll inside the answer instead of widening the page.
+                table: ({ children }) => (
+                  <div className="-mx-1 overflow-x-auto px-1">
+                    <table>{children}</table>
+                  </div>
+                ),
                 a: ({ href, children }) => {
                   const n = href?.startsWith("#cite-") ? Number(href.slice(6)) : null;
                   if (n !== null && message.sources.some((s) => s.n === n)) {
@@ -388,7 +394,8 @@ function Sources({ sources, highlight }: { sources: Source[]; highlight: number 
       <div className="mb-2 flex items-center gap-2 text-xs font-semibold text-ink-2">
         <BookOpen className="size-3.5" /> Sources
       </div>
-      <div className="grid gap-2 sm:grid-cols-2">
+      {/* grid-cols-1 (minmax(0,1fr)): a long file name can't stretch the column past the screen. */}
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         {shown.map((s) => (
           <div
             key={s.chunk_id}
@@ -399,7 +406,9 @@ function Sources({ sources, highlight }: { sources: Source[]; highlight: number 
             <div className="flex items-center gap-2 text-ink">
               <span className="grid size-4.5 shrink-0 place-items-center rounded-md bg-brand-soft text-[10px] font-bold text-brand-ink">{s.n}</span>
               <FileText className="size-3.5 shrink-0 text-ink-3" />
-              <span className="truncate font-medium">{s.filename}</span>
+              <span className="min-w-0 flex-1 truncate font-medium" title={s.filename}>
+                {s.filename}
+              </span>
               {s.page !== null && <span className="shrink-0 text-ink-3">p. {s.page}</span>}
             </div>
             {s.heading_path && <div className="mt-1 truncate text-ink-3">{s.heading_path}</div>}
@@ -461,8 +470,8 @@ function Composer({
   }
 
   return (
-    <div className="bg-gradient-to-t from-canvas via-canvas to-transparent px-4 pt-2 pb-5 sm:px-6">
-      <div className="mx-auto max-w-3xl">
+    <div className="bg-gradient-to-t from-canvas via-canvas to-transparent px-3 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-5">
+      <div className="mx-auto max-w-3xl 2xl:max-w-4xl">
         <div className="flex items-end gap-2 rounded-3xl border border-line bg-surface p-2 shadow-lift transition focus-within:border-brand/50 focus-within:ring-4 focus-within:ring-brand/10">
           <textarea
             ref={ref}
@@ -472,7 +481,7 @@ function Composer({
             onKeyDown={onKeyDown}
             placeholder={placeholder}
             aria-label="Message"
-            className="scrollbar-thin max-h-[200px] flex-1 resize-none bg-transparent px-2.5 py-2 text-[15px] text-ink placeholder:text-ink-3 focus:outline-none focus-visible:outline-none"
+            className="scrollbar-thin max-h-[200px] min-w-0 flex-1 resize-none bg-transparent px-2.5 py-2 text-base text-ink placeholder:text-ink-3 focus:outline-none focus-visible:outline-none sm:text-[15px]"
           />
           {streaming ? (
             <button

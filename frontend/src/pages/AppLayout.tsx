@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BarChart3, FileText, LogOut, Menu, MessageSquare, Plus, Trash2, X } from "lucide-react";
 import { useState } from "react";
-import { Navigate, NavLink, Outlet, useMatch, useNavigate } from "react-router-dom";
+import { Link, Navigate, NavLink, Outlet, useMatch, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth/AuthProvider";
 import { Avatar, Logo, Spinner } from "../components/ui";
 import { api } from "../lib/api";
@@ -26,18 +26,26 @@ export default function AppLayout() {
     <div className="flex h-full">
       {open && <div className="fixed inset-0 z-30 bg-ink/30 backdrop-blur-sm lg:hidden" onClick={() => setOpen(false)} />}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex w-72 flex-col border-r border-line bg-surface-2/60 backdrop-blur transition-transform max-lg:bg-surface lg:static lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-40 flex w-[min(18rem,85vw)] flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] lg:w-72 lg:pt-0 lg:pb-0 border-r border-line bg-surface-2/60 backdrop-blur transition-transform max-lg:bg-surface lg:static lg:translate-x-0 ${
           open ? "translate-x-0" : "-translate-x-full"
         }`}
       >
         <Sidebar onNavigate={() => setOpen(false)} />
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex items-center gap-3 border-b border-line bg-surface px-4 py-3 lg:hidden">
-          <button onClick={() => setOpen(true)} className="rounded-lg p-1.5 text-ink-2 hover:bg-surface-2" aria-label="Open menu">
+        <div className="flex items-center gap-3 border-b border-line bg-surface px-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 sm:px-4 lg:hidden">
+          <button onClick={() => setOpen(true)} className="grid size-10 place-items-center rounded-xl text-ink-2 hover:bg-surface-2" aria-label="Open menu">
             <Menu className="size-5" />
           </button>
           <Logo />
+          <Link
+            to="/chat"
+            className="ml-auto grid size-10 place-items-center rounded-xl bg-brand text-on-brand shadow-soft hover:bg-brand-hover"
+            aria-label="New question"
+            title="New question"
+          >
+            <Plus className="size-5" />
+          </Link>
         </div>
         <Outlet />
       </div>
@@ -146,7 +154,7 @@ function Sidebar({ onNavigate }: { onNavigate: () => void }) {
               ) : (
                 <button
                   onClick={() => setConfirming(s.id)}
-                  className="absolute top-1/2 right-1.5 -translate-y-1/2 rounded-lg p-1.5 text-ink-3 opacity-0 transition group-hover:opacity-100 hover:bg-danger-soft hover:text-danger-ink focus:opacity-100"
+                  className="absolute top-1/2 right-1 -translate-y-1/2 rounded-lg p-2 text-ink-3 transition hover:bg-danger-soft hover:text-danger-ink focus:opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100"
                   aria-label={`Delete chat “${s.title}”`}
                 >
                   <Trash2 className="size-3.5" />

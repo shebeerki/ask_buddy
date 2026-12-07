@@ -55,14 +55,14 @@ export default function LandingPage() {
       <div className="pointer-events-none absolute -top-32 -left-32 size-[32rem] rounded-full bg-brand-soft blur-3xl" />
       <div className="pointer-events-none absolute top-20 -right-40 size-[28rem] rounded-full bg-peach-soft blur-3xl" />
 
-      <header className="relative mx-auto flex max-w-6xl items-center justify-between px-6 py-6">
+      <header className="relative mx-auto flex max-w-6xl items-center justify-between px-5 pt-[max(1.5rem,env(safe-area-inset-top))] pb-6 sm:px-6">
         <Logo />
         <span className="hidden items-center gap-1.5 rounded-full border border-line bg-surface/70 px-3 py-1 text-xs font-medium text-ink-2 backdrop-blur sm:inline-flex">
           <Sparkles className="size-3.5 text-peach" aria-hidden /> Powered by Claude
         </span>
       </header>
 
-      <main className="relative mx-auto grid max-w-6xl items-start gap-14 px-6 pt-4 pb-20 lg:grid-cols-[1.15fr_1fr] lg:pt-14">
+      <main className="relative mx-auto grid max-w-6xl items-start gap-10 px-5 pt-2 pb-[max(4rem,env(safe-area-inset-bottom))] sm:gap-14 sm:px-6 sm:pt-4 lg:grid-cols-[1.15fr_1fr] lg:pt-14 2xl:max-w-7xl">
         <section className="animate-rise">
           <span className="inline-flex items-center gap-2 rounded-full bg-brand-soft px-3 py-1 text-xs font-semibold text-brand-ink">
             <span className="size-1.5 rounded-full bg-brand" /> Your notes, your personal tutor
@@ -171,7 +171,8 @@ function AuthCard({ initialError }: { initialError?: string }) {
   }
 
   const input =
-    "w-full rounded-xl border border-line bg-canvas px-3.5 py-2.5 text-sm text-ink placeholder:text-ink-3 transition focus:border-brand focus:bg-surface focus:ring-4 focus:ring-brand/15 focus:outline-none";
+    // text-base on phones: iOS Safari zooms in on inputs smaller than 16 px.
+    "w-full rounded-xl border border-line bg-canvas px-3.5 py-2.5 text-base text-ink placeholder:text-ink-3 sm:text-sm transition focus:border-brand focus:bg-surface focus:ring-4 focus:ring-brand/15 focus:outline-none";
 
   return (
     <div className="rounded-3xl border border-line bg-surface p-7 shadow-lift sm:p-8">

@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowUp, BookOpen, ExternalLink, FileText, Lightbulb, Sparkles, Square, Upload } from "lucide-react";
+import { ArrowUp, BookOpen, ExternalLink, FileText, Lightbulb, ShieldAlert, Sparkles, Square, Upload } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import Markdown from "react-markdown";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -28,6 +28,7 @@ interface UiMessage {
   status?: "complete" | "interrupted" | "failed";
   usage?: TurnUsage;
   error?: string;
+  notice?: string; // e.g. output guardrails flagged the answer (spec 011)
 }
 
 const SUGGESTIONS = [
@@ -171,6 +172,17 @@ export default function ChatPage() {
               pending += ev.data.text;
               if (!frame) frame = requestAnimationFrame(flush);
               break;
+            case "guardrail": {
+              // Streamed text is replaced by the checked answer, which is also what's stored.
+              cancelAnimationFrame(frame);
+              flush();
+              const { content, notice } = ev.data;
+              updateAssistant(assistantKey, () => ({
+                ...(content !== null ? { content } : {}),
+                ...(notice ? { notice } : {}),
+              }));
+              break;
+            }
             case "done":
               cancelAnimationFrame(frame);
               flush();
@@ -345,6 +357,12 @@ function AssistantMessage({ message }: { message: UiMessage }) {
             </Markdown>
             {message.streaming && <span className="ml-0.5 inline-block h-4 w-2 animate-blink rounded-sm bg-brand align-middle" />}
           </div>
+        )}
+        {message.notice && !message.streaming && (
+          <p className="mt-2 flex items-start gap-1.5 rounded-lg bg-warn-soft px-2.5 py-1.5 text-xs text-warn-ink">
+            <ShieldAlert className="mt-px size-3.5 shrink-0" aria-hidden />
+            {message.notice}
+          </p>
         )}
         {message.status === "interrupted" && !message.streaming && (
           <p className="mt-2 text-xs text-ink-3">Stopped.</p>

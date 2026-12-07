@@ -9,6 +9,8 @@ export type ChatStreamEvent =
   | { event: "user_message"; data: { id: number; session_id: string; title: string } }
   | { event: "sources"; data: { sources: Source[] } }
   | { event: "delta"; data: { text: string } }
+  // Output guardrails (spec 011): the checked answer (when it changed) and what was flagged.
+  | { event: "guardrail"; data: { content: string | null; flags: string[]; notice: string | null } }
   | { event: "done"; data: { message_id: number | null; usage: TurnUsage } }
   | { event: "error"; data: { detail: string; message_id?: number | null } };
 

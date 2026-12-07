@@ -504,6 +504,9 @@ async def test_chat_history_window_is_trimmed_in_batches(
     """Spec 007 AC-2 with a small window: up to 6 earlier messages, then the oldest are
     dropped 4 at a time, so the start stays put for two questions in a row."""
     _, chat_model = fakes
+    # This user has no documents, so a citation would be removed by the output guardrails
+    # (spec 011); a plain answer keeps the stored history equal to what the model wrote.
+    chat_model.answer = "A short answer."
     monkeypatch.setattr(settings, "CHAT_HISTORY_MAX_MESSAGES", 6)
     monkeypatch.setattr(settings, "CHAT_HISTORY_KEEP_MESSAGES", 2)
     user = await signup(client, emails)

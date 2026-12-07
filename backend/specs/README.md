@@ -45,6 +45,7 @@ ADRs, checking the ACs by hand and closing test gaps. Don't do this for new feat
 | 007 | [Prompt caching for chat history](007-prompt-caching/spec.md) | In progress | 0011 | Real-API check (T5); accept ADR 0011 |
 | 008 | [Run AskBuddy on Railway](008-railway-deployment/spec.md) | In progress (backfilled) | 0012 | Deploy and check on Railway; dev stack check; accept ADR |
 | 009 | [Open the cited document from an answer](009-open-cited-document/spec.md) | In progress | — | Check by hand (T3) |
+| 011 | [Output guardrails for chat answers](011-output-guardrails/spec.md) | In progress | — | Branch `feat/output-guardrails` |
 
 ## Gaps against the constitution
 

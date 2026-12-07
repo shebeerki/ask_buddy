@@ -47,23 +47,14 @@ class Settings(BaseSettings):
     MAX_UPLOAD_MB: int = 20
     ALLOWED_EXTENSIONS: str = ".pdf,.md,.txt"
 
-    # --- Embeddings (spec 002, ADR 0005). The dimension is fixed by the vector(1024) columns.
-    # local: open-weight model in the backend process (no key, CPU); voyage: hosted API;
-    # fake: hash vectors for tests (vector search is meaningless).
-    # voyage = Voyage AI API (ADR 0013); local = voyage-4-nano in-process (ADR 0005); fake = tests
-    EMBEDDING_PROVIDER: Literal["local", "voyage", "fake"] = "voyage"
-    LOCAL_EMBEDDING_MODEL: str = "voyageai/voyage-4-nano"
-    # Pinned because the model runs code from its repo (trust_remote_code). Change on purpose.
-    LOCAL_EMBEDDING_REVISION: str = "587d8d6dcaec029a9779c2098d6af020e4a07c01"
-    LOCAL_EMBEDDING_BATCH_SIZE: int = 8  # small, so questions don't wait behind uploads
-    # Longest input embedded (tokens). Chunks target ~400; attention memory grows with the
-    # square of the length, so this bounds RAM. Longer chunks keep their full text for BM25.
-    LOCAL_EMBEDDING_MAX_TOKENS: int = 1024
-    # Hosted model when EMBEDDING_PROVIDER=voyage. Any voyage-4 model (large, 4, lite) is
-    # compatible with vectors already stored by another 4-series model, nano included.
-    EMBEDDING_MODEL: str = "voyage-4"
-    EMBEDDING_BATCH_SIZE: int = 64
-    VOYAGE_API_KEY: SecretStr | None = None
+    # --- Embeddings (spec 002, ADR 0014). The dimension is fixed by the vector(1024) columns;
+    # text-embedding-3 models are shortened to it by the API. Changing the model re-indexes
+    # documents at the next start (ingestion.service.recover_and_reindex).
+    # openai: OpenAI embeddings API; fake: hash vectors for tests (vector search is meaningless)
+    EMBEDDING_PROVIDER: Literal["openai", "fake"] = "openai"
+    EMBEDDING_MODEL: str = "text-embedding-3-small"
+    EMBEDDING_BATCH_SIZE: int = 64  # texts per request (the API allows up to 2,048)
+    OPENAI_API_KEY: SecretStr | None = None
 
     # --- Chat (spec 003)
     ANTHROPIC_API_KEY: SecretStr

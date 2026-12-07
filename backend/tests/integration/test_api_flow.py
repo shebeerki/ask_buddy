@@ -15,7 +15,7 @@ from sqlalchemy import delete, func, select, update
 from app.config import settings
 from app.db.models import Chunk, Document, DocumentStatus, EmbeddingCache, LlmUsage, User
 from app.db.session import SessionFactory
-from app.ingestion.service import IngestionService
+from app.ingestion.service import IngestionService, recover_and_reindex
 from app.llm import chat as chat_module
 from app.llm import embeddings as embeddings_module
 from app.llm.chat import FakeChatModel
@@ -175,7 +175,9 @@ async def test_upload_index_search_and_isolation(
         stored = (
             await session.execute(select(Chunk.embedding).where(Chunk.id == own.chunk_id))
         ).scalar_one()
-        vector_hits = await search.vector(alice_id, list(stored), 5)
+        vector_hits = await search.vector(alice_id, list(stored), 5, embedder.model)
+        # Vectors from another model are never compared with this one (ADR 0014).
+        assert await search.vector(alice_id, list(stored), 5, "another-model") == []
         assert vector_hits[0].chunk_id == own.chunk_id  # its own embedding is nearest
         assert all(str(h.document_id) == doc_id for h in vector_hits)
         bob_hits = await search.bm25(bob_id, "refunded", 10)
@@ -528,3 +530,40 @@ async def test_chat_history_window_is_trimmed_in_batches(
         ["q3", "q4", "q5"],  # same start: the cached prefix is reused
         ["q5", "q6"],  # 12 → next 4 dropped
     ]
+
+
+async def test_switching_embedding_model_reindexes_documents(
+    client: httpx.AsyncClient, emails: list[str], fakes: tuple[FakeEmbedder, FakeChatModel]
+) -> None:
+    """ADR 0014: at startup, documents embedded by another model are queued and re-embedded.
+    (`fakes` makes uploads use the first fake model.)"""
+    user = await signup(client, emails)
+    up = await client.post(
+        "/api/v1/documents", headers=auth(user), files={"file": ("refunds.md", MARKDOWN)}
+    )
+    doc_id = uuid.UUID(up.json()["id"])
+
+    new = FakeEmbedder(model=f"fake-new-{uuid.uuid4().hex[:8]}")
+    queued = await recover_and_reindex(new)
+    assert doc_id in queued
+    for _ in range(100):  # the re-index runs as a background task
+        async with SessionFactory() as session:
+            models = set(
+                (
+                    await session.execute(
+                        select(Chunk.embedding_model).where(Chunk.document_id == doc_id)
+                    )
+                ).scalars()
+            )
+            status = (
+                await session.execute(select(Document.status).where(Document.id == doc_id))
+            ).scalar_one()
+        if models == {new.model} and status == "indexed":
+            break
+        await asyncio.sleep(0.05)
+    assert models == {new.model}
+    assert status == "indexed"
+    assert new.calls  # embedded again with the new model
+
+    # A second start finds nothing stale.
+    assert doc_id not in await recover_and_reindex(new)

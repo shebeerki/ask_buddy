@@ -238,3 +238,23 @@ class IngestionService:
                     error=reason[:500],
                 ),
             )
+
+
+async def recover_and_reindex(
+    embedder: Embedder, session_factory: async_sessionmaker[AsyncSession] | None = None
+) -> list[uuid.UUID]:
+    """Startup: queue documents left mid-processing by a restart (AC-18) and documents whose
+    vectors come from another embedding model (ADR 0014). Returns the queued ids."""
+    async with (session_factory or SessionFactory)() as session, session.begin():
+        repo = DocumentRepository(session)
+        stale = await repo.mark_stale_for_reindex(embedder.model)
+        pending = await repo.reset_processing_to_pending()  # includes the stale ones
+    if stale:
+        logger.info(
+            "re-indexing documents for a new embedding model",
+            extra={"count": len(stale), "model": embedder.model},
+        )
+    service = IngestionService(embedder, session_factory)
+    for document_id in pending:
+        service.schedule(document_id)
+    return pending

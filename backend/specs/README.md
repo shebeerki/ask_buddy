@@ -38,7 +38,7 @@ ADRs, checking the ACs by hand and closing test gaps. Don't do this for new feat
 | # | Feature | Status | Decisions | Still open |
 | --- | --- | --- | --- | --- |
 | 001 | Core hybrid retrieval (in-memory, CLI) | Done | — | Spec lives outside this repo (earlier lesson); its chunker was ported in 002 |
-| 002 | [Document upload and listing](002-document-upload/spec.md) | In progress | 0001, 0002, 0005 → 0013 | Accept ADR 0013; tests for AC-4 (`EXPLAIN`), AC-7, AC-13, AC-15, AC-16, AC-18; frontend tests; manual AC check |
+| 002 | [Document upload and listing](002-document-upload/spec.md) | In progress | 0001, 0002, 0005 → 0013 → 0014 | Accept ADR 0014; tests for AC-4 (`EXPLAIN`), AC-7, AC-13, AC-15, AC-16, AC-18; frontend tests; manual AC check |
 | 003 | [Accounts, per-user documents and streaming chat](003-auth-chat/spec.md) | In progress (backfilled) | 0003, 0004 | Accept ADRs; Google sign-in by hand; retrieval eval set |
 | 004 | [Live notifications](004-live-notifications/spec.md) | In progress (backfilled) | 0006 | Accept ADR; AC-5/AC-6 by hand |
 | 005 | [View, replace and delete a document](005-document-actions/spec.md) | In progress (backfilled) | 0001, 0007 | Accept ADR; viewer by hand; frontend tests |

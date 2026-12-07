@@ -47,6 +47,7 @@ _VECTOR_SQL = text("""
     JOIN documents d ON d.id = c.document_id
     WHERE c.owner_id = :owner_id
       AND c.is_current
+      AND c.embedding_model = :model  -- vectors of different models aren't comparable
     ORDER BY c.embedding <=> :qvec
     LIMIT :k
 """).bindparams(bindparam("qvec", type_=Vector(EMBEDDING_DIM)))
@@ -62,9 +63,15 @@ class SearchRepository:
         rows = await self.session.execute(_BM25_SQL, {"q": query, "owner_id": owner_id, "k": k})
         return [ChunkHit(*row) for row in rows.all()]
 
-    async def vector(self, owner_id: uuid.UUID, qvec: list[float], k: int) -> list[ChunkHit]:
+    async def vector(
+        self, owner_id: uuid.UUID, qvec: list[float], k: int, model: str
+    ) -> list[ChunkHit]:
+        """Nearest chunks embedded by `model` (the query's model): after a model switch,
+        documents not yet re-indexed are found by BM25 only, never by meaningless scores."""
         # SET LOCAL lasts until the end of the current transaction only.
         await self.session.execute(text(f"SET LOCAL hnsw.ef_search = {int(HNSW_EF_SEARCH)}"))
         await self.session.execute(text(f"SET LOCAL hnsw.iterative_scan = {HNSW_ITERATIVE_SCAN}"))
-        rows = await self.session.execute(_VECTOR_SQL, {"qvec": qvec, "owner_id": owner_id, "k": k})
+        rows = await self.session.execute(
+            _VECTOR_SQL, {"qvec": qvec, "owner_id": owner_id, "k": k, "model": model}
+        )
         return [ChunkHit(*row) for row in rows.all()]

@@ -12,9 +12,7 @@
 #
 # Values are read from ./.env when present (see .env.example). Needed for real use:
 #   ANTHROPIC_API_KEY   answers (also read from backend/.env if set there)
-# Embeddings come from the Voyage AI API (voyage-4; set VOYAGE_API_KEY, ADR 0013).
-# EMBEDDING_PROVIDER=local runs voyage-4-nano in the backend instead (no key, ~3 GB RAM;
-# the first start downloads ~700 MB into the hf_models volume).
+# Embeddings come from OpenAI (text-embedding-3-small; set OPENAI_API_KEY, ADR 0014).
 # Optional: GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET for "Continue with Google".
 #
 # Stop:            docker compose -f docker-compose.local.yml down
@@ -72,11 +70,10 @@ services:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-opus-5-5}
       ANTHROPIC_EFFORT: ${ANTHROPIC_EFFORT:-low}
-      # voyage = Voyage AI API (needs VOYAGE_API_KEY); local = voyage-4-nano in the backend
-      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-voyage}
-      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-voyage-4}
-      HF_HOME: /models/huggingface
-      VOYAGE_API_KEY: ${VOYAGE_API_KEY:-}
+      # Embeddings: OpenAI text-embedding-3-small, 1024 dimensions (ADR 0014)
+      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-openai}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-text-embedding-3-small}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
       GOOGLE_REDIRECT_URI: http://localhost:8000/api/v1/auth/google/callback
@@ -90,7 +87,6 @@ services:
       - "127.0.0.1:8000:8000"
     volumes:
       - ./backend:/app          # live reload; the Python env lives in /opt/venv (see Dockerfile)
-      - hf_models:/models       # the embedding model, downloaded once
       - uploads:/data/uploads   # original files survive restarts
     depends_on:
       db:
@@ -123,5 +119,4 @@ services:
 volumes:
   pgdata:
   uploads:
-  hf_models:
   redisdata:

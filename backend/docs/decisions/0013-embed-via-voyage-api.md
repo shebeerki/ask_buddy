@@ -1,6 +1,6 @@
 # 0013. Embed with Voyage's API (voyage-4) instead of local voyage-4-nano
 
-- Status: Proposed
+- Status: Superseded by [ADR 0014](0014-embed-with-openai.md) (2026-12-07)
 - Date: 2026-12-07
 - Supersedes: [ADR 0005](0005-local-embeddings-voyage-4-nano.md)
 - Related: `app/llm/embeddings.py` (`VoyageEmbedder`), `app/config.py`, spec 008 (Railway)

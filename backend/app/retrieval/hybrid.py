@@ -71,6 +71,8 @@ class HybridRetriever:
         embedding = await embed_task
         embed_ms = int((time.perf_counter() - started) * 1000)
         async with self.session_factory() as session, session.begin():
-            vector = await SearchRepository(session).vector(owner_id, embedding.vectors[0], k)
+            vector = await SearchRepository(session).vector(
+                owner_id, embedding.vectors[0], k, self.embedder.model
+            )
         fused = rrf_fuse(bm25, vector, k=settings.RRF_K, top_n=settings.RETRIEVAL_TOP_N)
         return RetrievalResult(fused, embedding, embed_ms)

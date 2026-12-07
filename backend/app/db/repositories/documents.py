@@ -117,6 +117,22 @@ class DocumentRepository:
         self.session.add_all(chunks)
         await self.session.flush()
 
+    async def mark_stale_for_reindex(self, model: str) -> list[uuid.UUID]:
+        """Indexed documents with chunks from another embedding model go back to pending
+        (ADR 0014). Their chunks stay, for BM25, until the new ones replace them."""
+        stale = (
+            select(Chunk.id)
+            .where(Chunk.document_id == Document.id, Chunk.embedding_model != model)
+            .exists()
+        )
+        result = await self.session.execute(
+            update(Document)
+            .where(Document.status == DocumentStatus.indexed.value, stale)
+            .values(status=DocumentStatus.pending.value)
+            .returning(Document.id)
+        )
+        return list(result.scalars().all())
+
     async def reset_processing_to_pending(self) -> list[uuid.UUID]:
         """Startup recovery (AC-18): documents left mid-processing go back to pending."""
         result = await self.session.execute(

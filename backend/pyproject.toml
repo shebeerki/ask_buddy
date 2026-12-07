@@ -17,9 +17,7 @@ dependencies = [
     "pypdf>=7.2.0",
     "python-multipart>=0.0.34",
     "redis>=8.2.0",
-    "sentence-transformers>=6.3.0",
     "sqlalchemy[asyncio]>=2.1.9",
-    "torch>=2.15.0",
     "uvicorn[standard]>=0.55.0",
 ]
 
@@ -107,14 +105,5 @@ module = ["tests.*"]
 disallow_untyped_defs = false        # test functions may skip return annotations
 
 [[tool.mypy.overrides]]
-module = ["pgvector.*", "voyageai.*", "pypdf.*"]
+module = ["pgvector.*", "pypdf.*"]
 ignore_missing_imports = true        # remove any that ship type hints in your installed version
-
-# CPU-only PyTorch for the local embedding model (no CUDA libraries in the image).
-[[tool.uv.index]]
-name = "pytorch-cpu"
-url = "https://download.pytorch.org/whl/cpu"
-explicit = true
-
-[tool.uv.sources]
-torch = { index = "pytorch-cpu" }

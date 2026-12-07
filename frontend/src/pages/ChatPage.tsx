@@ -174,7 +174,7 @@ export default function ChatPage() {
             case "done":
               cancelAnimationFrame(frame);
               flush();
-              updateAssistant(assistantKey, () => ({ streaming: false, status: "complete", usage: ev.data.usage }));
+              updateAssistant(assistantKey, () => ({ streaming: false, status: "complete", usage: ev.data.usage ?? undefined }));
               break;
             case "error":
               cancelAnimationFrame(frame);

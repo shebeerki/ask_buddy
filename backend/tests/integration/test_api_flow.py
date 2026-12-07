@@ -507,6 +507,10 @@ async def test_chat_history_window_is_trimmed_in_batches(
     monkeypatch.setattr(settings, "CHAT_HISTORY_MAX_MESSAGES", 6)
     monkeypatch.setattr(settings, "CHAT_HISTORY_KEEP_MESSAGES", 2)
     user = await signup(client, emails)
+    # Without a searchable document the model isn't called at all (spec 003 AC-8a).
+    await client.post(
+        "/api/v1/documents", headers=auth(user), files={"file": ("refunds.md", MARKDOWN)}
+    )
     sid = (await client.post("/api/v1/chat/sessions", headers=auth(user), json={})).json()["id"]
 
     questions_sent = []

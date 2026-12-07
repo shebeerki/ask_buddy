@@ -12,6 +12,9 @@ import anyio
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.chat.prompt import (
+    NO_DOCUMENTS_REPLY,
+    NOTHING_FOUND_REPLY,
+    PROCESSING_REPLY,
     SYSTEM_PROMPT,
     build_messages,
     history_window_start,
@@ -20,8 +23,9 @@ from app.chat.prompt import (
     source_payload,
 )
 from app.config import settings
-from app.db.models import LlmUsage, MessageRole, MessageStatus, UsageKind
+from app.db.models import DocumentStatus, LlmUsage, MessageRole, MessageStatus, UsageKind
 from app.db.repositories.chat import ChatRepository
+from app.db.repositories.documents import DocumentRepository
 from app.db.repositories.usage import UsageRepository
 from app.llm.chat import ChatModel, ChatUsage
 from app.llm.embeddings import Embedder, EmbeddingError
@@ -76,9 +80,21 @@ class ChatService:
                 title = session_title(question)
                 await repo.rename_session(chat, title)
             await repo.touch_session(session_id)
+            documents = await DocumentRepository(session).status_counts(user_id)
         yield ChatEvent(
             "user_message", {"id": user_message.id, "session_id": str(session_id), "title": title}
         )
+
+        # Nothing to search yet: answer without the model, so it can't fall back on general
+        # knowledge (spec 003 AC-8a). No embedding or chat call is made.
+        if not documents.get(DocumentStatus.indexed.value):
+            busy = documents.get(DocumentStatus.pending.value, 0) + documents.get(
+                DocumentStatus.processing.value, 0
+            )
+            reply = PROCESSING_REPLY if busy else NO_DOCUMENTS_REPLY
+            async for event in self._fixed_reply(session_id, reply, sources_sent=False):
+                yield event
+            return
 
         # 2. Hybrid retrieval over this user's documents only.
         try:
@@ -100,6 +116,12 @@ class ChatService:
                 duration_ms=retrieval.embed_ms,
             )
         )
+        if not retrieval.chunks:
+            async for event in self._fixed_reply(
+                session_id, NOTHING_FOUND_REPLY, sources_sent=True
+            ):
+                yield event
+            return
 
         # 3. Stream the answer. Whatever happens, save what was generated and its usage.
         messages = build_messages(
@@ -146,6 +168,27 @@ class ChatService:
                 },
             },
         )
+
+    async def _fixed_reply(
+        self, session_id: uuid.UUID, reply: str, *, sources_sent: bool
+    ) -> AsyncIterator[ChatEvent]:
+        """Stream and save a reply that didn't come from the model (spec 003 AC-8a)."""
+        if not sources_sent:
+            yield ChatEvent("sources", {"sources": []})
+        yield ChatEvent("delta", {"text": reply})
+        message_id: int | None = None
+        try:
+            async with self.session_factory() as session, session.begin():
+                repo = ChatRepository(session)
+                message = await repo.add_message(
+                    session_id, MessageRole.assistant, reply, sources=[]
+                )
+                await repo.touch_session(session_id)
+                message_id = message.id
+        except Exception:
+            logger.exception("saving chat turn failed", extra={"session_id": str(session_id)})
+        logger.info("answered without the model", extra={"session_id": str(session_id)})
+        yield ChatEvent("done", {"message_id": message_id, "usage": None})
 
     async def _finish(
         self,

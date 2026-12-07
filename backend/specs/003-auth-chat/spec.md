@@ -46,6 +46,11 @@ return to.
   immediately and can stop the answer.
 - **AC-8** Answers cite passages as [n]; the UI shows the cited sources. With no relevant
   passages the assistant says it couldn't find the answer in the documents.
+- **AC-8a** (added 2026-12-07) The "no passages" case doesn't depend on the model following its
+  prompt: when the user has no document ready to search, or retrieval returns no passages,
+  Claude is not called. A fixed reply says so (and whether files are still processing), is
+  streamed and saved like an answer, and no chat usage row is written. The `done` event carries
+  `usage: null`.
 
 ### History (US-4)
 - **AC-9** Each chat is saved with its messages and sources. The sidebar lists the user's chats,

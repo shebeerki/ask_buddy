@@ -29,6 +29,22 @@ not repeated, so cite only the sources given with the latest question.
 - Answer directly and concisely, in Markdown. Use lists or tables when they help."""
 
 
+# Fixed replies when there is nothing to answer from (spec 003 AC-8a): the model isn't called,
+# so it can't fall back on general knowledge.
+NO_DOCUMENTS_REPLY = (
+    "I can only answer from your own notes, and none are ready yet. Upload a PDF, Markdown or "
+    "text file in your **Library**; once it shows **Ready**, ask me again."
+)
+PROCESSING_REPLY = (
+    "Your notes are still being processed, so I can't search them yet. Ask again once they "
+    "show **Ready** in your **Library**."
+)
+NOTHING_FOUND_REPLY = (
+    "I couldn't find anything about this in your uploaded documents, so I won't guess. Try "
+    "other words, or upload notes that cover it."
+)
+
+
 def format_sources(chunks: list[RankedChunk]) -> str:
     if not chunks:
         return "<sources>\n(No matching passages were found in the user's documents.)\n</sources>"

@@ -9,7 +9,8 @@ export type ChatStreamEvent =
   | { event: "user_message"; data: { id: number; session_id: string; title: string } }
   | { event: "sources"; data: { sources: Source[] } }
   | { event: "delta"; data: { text: string } }
-  | { event: "done"; data: { message_id: number | null; usage: TurnUsage } }
+  // usage is null when the reply didn't come from the model (no documents or no passages found).
+  | { event: "done"; data: { message_id: number | null; usage: TurnUsage | null } }
   | { event: "error"; data: { detail: string; message_id?: number | null } };
 
 export async function streamChat(

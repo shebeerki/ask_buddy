@@ -58,6 +58,15 @@ class DocumentRepository:
     async def delete_chunks(self, document_id: uuid.UUID) -> None:
         await self.session.execute(delete(Chunk).where(Chunk.document_id == document_id))
 
+    async def status_counts(self, owner_id: uuid.UUID) -> dict[str, int]:
+        """How many of the owner's documents are in each status."""
+        rows = await self.session.execute(
+            select(Document.status, func.count())
+            .where(Document.owner_id == owner_id)
+            .group_by(Document.status)
+        )
+        return {str(status): int(count) for status, count in rows.all()}
+
     async def get_by_hash(self, owner_id: uuid.UUID, content_hash: str) -> Document | None:
         result = await self.session.execute(
             select(Document).where(

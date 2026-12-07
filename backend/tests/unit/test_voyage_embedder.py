@@ -50,19 +50,59 @@ async def test_request_shape_batching_and_order() -> None:
     assert result.tokens == 14
 
 
-async def test_retries_rate_limits_then_gives_up(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def no_sleep(_: float) -> None:
-        return None
+@pytest.fixture
+def sleeps(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    waited: list[float] = []
 
-    monkeypatch.setattr("app.llm.embeddings.asyncio.sleep", no_sleep)
-    embedder, sent = _embedder(lambda _: httpx.Response(429, json={"detail": "slow down"}))
-    with pytest.raises(EmbeddingError):
+    async def fake_sleep(seconds: float) -> None:
+        waited.append(seconds)
+
+    monkeypatch.setattr("app.llm.embeddings.asyncio.sleep", fake_sleep)
+    return waited
+
+
+def _limited(request: httpx.Request) -> httpx.Response:
+    return httpx.Response(429, json={"detail": "You have exceeded your TPM rate limit."})
+
+
+async def test_rate_limited_uploads_back_off_within_a_minute(sleeps: list[float]) -> None:
+    embedder, sent = _embedder(_limited)
+    with pytest.raises(EmbeddingError, match=r"rate limit reached \(429\): You have exceeded"):
         await embedder.embed(["a"], "document")
+    assert sleeps == [10, 20]  # the next wait (40 s) would pass the 60 s budget
+    assert len(sent) == 3
+
+
+async def test_rate_limited_questions_fail_fast(sleeps: list[float]) -> None:
+    embedder, sent = _embedder(_limited)
+    with pytest.raises(EmbeddingError, match="429"):
+        await embedder.embed(["what is a refund?"], "query")
+    assert sleeps == []
+    assert len(sent) == 1
+
+
+async def test_retry_after_is_honoured(sleeps: list[float]) -> None:
+    answers = iter(
+        [httpx.Response(429, headers={"Retry-After": "2"}, json={"detail": "slow down"})]
+    )
+    embedder, sent = _embedder(lambda request: next(answers, None) or _ok(request))
+    result = await embedder.embed(["a"], "query")
+    assert sleeps == [2.0]
+    assert len(sent) == 2
+    assert len(result.vectors) == 1
+
+
+async def test_server_errors_retry_twice(sleeps: list[float]) -> None:
+    embedder, sent = _embedder(lambda _: httpx.Response(503, text="upstream down"))
+    with pytest.raises(EmbeddingError, match=r"Voyage error \(503\): upstream down"):
+        await embedder.embed(["a"], "document")
+    assert sleeps == [1, 2]
     assert len(sent) == VoyageEmbedder.ATTEMPTS
 
 
-async def test_client_errors_are_not_retried() -> None:
+async def test_client_errors_are_not_retried(sleeps: list[float]) -> None:
     embedder, sent = _embedder(lambda _: httpx.Response(401, json={"detail": "bad key"}))
-    with pytest.raises(EmbeddingError):
+    with pytest.raises(EmbeddingError, match=r"rejected the request \(401\): bad key"):
         await embedder.embed(["a"], "document")
     assert len(sent) == 1
+    assert sleeps == []

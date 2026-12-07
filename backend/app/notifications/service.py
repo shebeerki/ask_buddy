@@ -104,6 +104,7 @@ state = _State()
 
 
 CONNECT_ATTEMPTS = 5
+READ_TIMEOUT_S = 30  # > the longest XREAD BLOCK (routes/notifications.py IDLE_PING_MS)
 
 
 def redis_target(url: str) -> str:
@@ -125,7 +126,11 @@ async def connect(attempts: int = CONNECT_ATTEMPTS) -> None:
     state.client = redis.from_url(
         settings.REDIS_URL,
         decode_responses=True,
-        socket_connect_timeout=5,  # fail fast on a wrong host; no read timeout (XREAD BLOCK)
+        protocol=2,  # read() parses RESP2 replies; don't depend on the library default
+        socket_connect_timeout=5,  # fail fast on a wrong host
+        # redis-py 8 defaults reads to a 5 s timeout, which kills the WebSocket's blocking
+        # XREAD (it waits up to 20 s for new events). Must stay above that wait.
+        socket_timeout=READ_TIMEOUT_S,
         health_check_interval=30,  # re-check idle pooled connections before reuse
     )
     for attempt in range(1, attempts + 1):

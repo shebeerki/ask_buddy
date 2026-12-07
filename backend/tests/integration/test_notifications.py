@@ -15,6 +15,7 @@ from app.config import settings
 from app.db.models import User
 from app.db.session import SessionFactory
 from app.main import app
+from app.notifications import service
 from app.notifications.service import RedisNotifier, document_event, stream_key
 
 ORIGIN = {"origin": "http://localhost:5173"}
@@ -156,3 +157,21 @@ def test_rejects_bad_token_and_foreign_origin(api: TestClient) -> None:
     ):
         pass
     assert refused.value.code == 4403
+
+
+async def test_blocking_read_outlasts_the_library_default_timeout() -> None:
+    """redis-py 8 times reads out after 5 s by default; the WebSocket's XREAD waits up to
+    20 s. The app's client must not time out while waiting (it did on Railway)."""
+    await service.connect(attempts=1)
+    assert service.state.client is not None
+    try:
+        notifier = RedisNotifier(service.state.client, retention_seconds=60, max_per_user=10)
+        assert await notifier.read(uuid.uuid4(), "$", block_ms=6000) == []  # > 5 s, no error
+    finally:
+        await service.close()
+
+
+def test_read_timeout_exceeds_the_websocket_wait() -> None:
+    from app.api.routes.notifications import IDLE_PING_MS
+
+    assert service.READ_TIMEOUT_S * 1000 > IDLE_PING_MS

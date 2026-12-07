@@ -7,8 +7,9 @@ import math
 import struct
 import threading
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal, Protocol
+from typing import TYPE_CHECKING, ClassVar, Literal, Protocol
 
 import httpx
 
@@ -42,11 +43,15 @@ class Embedder(Protocol):
 
 
 class VoyageEmbedder:
-    """Voyage AI embeddings over HTTP, with batching and 3 attempts with backoff (AC-16)."""
+    """Voyage AI embeddings over HTTP, with batching, backoff on errors and rate limits (AC-16)."""
 
     provider = "voyage"
     URL = "https://api.voyageai.com/v1/embeddings"
-    ATTEMPTS = 3
+    ATTEMPTS = 3  # for timeouts and 5xx
+    RATE_LIMIT_BACKOFF_S = 10.0  # 10 s, 20 s, 40 s… unless Voyage sends Retry-After
+    # Longest total wait for rate limits: uploads are processed in the background and can
+    # wait out a per-minute limit; a question must fail fast instead of hanging the chat.
+    RATE_LIMIT_BUDGET_S: ClassVar[Mapping[str, float]] = {"document": 60.0, "query": 3.0}
 
     def __init__(self, api_key: str, model: str, batch_size: int, dim: int = EMBEDDING_DIM):
         self.model = model
@@ -74,33 +79,67 @@ class VoyageEmbedder:
             "input_type": input_type,
             "output_dimension": self.dim,
         }
-        last_error: Exception | None = None
-        for attempt in range(1, self.ATTEMPTS + 1):
+        waited = 0.0
+        attempt = 0
+        while True:
+            attempt += 1
+            delay: float | None
             try:
                 response = await self._client.post(self.URL, json=body)
-                if response.status_code == 429 or response.status_code >= 500:
-                    raise httpx.HTTPStatusError(
-                        f"retryable status {response.status_code}",
-                        request=response.request,
-                        response=response,
+            except (httpx.TimeoutException, httpx.TransportError) as exc:
+                error = f"Voyage unreachable: {type(exc).__name__}"
+                delay = self._backoff(attempt)
+            else:
+                if response.is_success:
+                    payload = response.json()
+                    data = sorted(payload["data"], key=lambda d: d["index"])
+                    return EmbeddingResult(
+                        [d["embedding"] for d in data], int(payload["usage"]["total_tokens"])
                     )
-                response.raise_for_status()
-                payload = response.json()
-                data = sorted(payload["data"], key=lambda d: d["index"])
-                return EmbeddingResult(
-                    [d["embedding"] for d in data], int(payload["usage"]["total_tokens"])
-                )
-            except (httpx.TimeoutException, httpx.TransportError, httpx.HTTPStatusError) as exc:
-                retryable = not isinstance(exc, httpx.HTTPStatusError) or (
-                    exc.response.status_code == 429 or exc.response.status_code >= 500
-                )
-                last_error = exc
-                if not retryable or attempt == self.ATTEMPTS:
-                    break
-                delay = 2 ** (attempt - 1)  # 1 s, 2 s
-                logger.warning("embedding retry", extra={"attempt": attempt, "delay_s": delay})
-                await asyncio.sleep(delay)
-        raise EmbeddingError(f"Embedding provider failed: {last_error}") from last_error
+                status = response.status_code
+                detail = _error_detail(response)
+                if status == 429:
+                    # Rate limits are per minute: wait as long as Voyage asks, within a budget
+                    # (long for uploads in the background, short for a user's question).
+                    error = f"Voyage rate limit reached (429): {detail}"
+                    delay = _retry_after(response) or self.RATE_LIMIT_BACKOFF_S * 2 ** (attempt - 1)
+                    if waited + delay > self.RATE_LIMIT_BUDGET_S[input_type]:
+                        delay = None
+                elif status >= 500:
+                    error = f"Voyage error ({status}): {detail}"
+                    delay = self._backoff(attempt)
+                else:  # 4xx: a bad key, model or request; retrying can't help
+                    error = f"Voyage rejected the request ({status}): {detail}"
+                    delay = None
+            if delay is None:
+                raise EmbeddingError(error)
+            logger.warning(
+                "embedding retry", extra={"attempt": attempt, "delay_s": delay, "error": error}
+            )
+            await asyncio.sleep(delay)
+            waited += delay
+
+    def _backoff(self, attempt: int) -> float | None:
+        """Transient failures: 1 s, 2 s, then give up."""
+        return float(2 ** (attempt - 1)) if attempt < self.ATTEMPTS else None
+
+
+def _error_detail(response: httpx.Response) -> str:
+    """Voyage's own explanation, shortened. Never contains the API key."""
+    try:
+        detail = response.json().get("detail")
+    except ValueError:
+        detail = None
+    text = str(detail) if detail else response.text
+    return " ".join(text.split())[:200] or "no details"
+
+
+def _retry_after(response: httpx.Response) -> float | None:
+    """Seconds from a numeric Retry-After header, capped at a minute."""
+    try:
+        return min(60.0, max(0.0, float(response.headers["retry-after"])))
+    except (KeyError, ValueError):
+        return None
 
 
 class LocalEmbedder:

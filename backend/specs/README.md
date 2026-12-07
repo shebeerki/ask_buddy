@@ -44,6 +44,7 @@ ADRs, checking the ACs by hand and closing test gaps. Don't do this for new feat
 | 005 | [View, replace and delete a document](005-document-actions/spec.md) | In progress (backfilled) | 0001, 0007 | Accept ADR; viewer by hand; frontend tests |
 | 007 | [Prompt caching for chat history](007-prompt-caching/spec.md) | In progress | 0011 | Real-API check (T5); accept ADR 0011 |
 | 008 | [Run AskBuddy on Railway](008-railway-deployment/spec.md) | In progress (backfilled) | 0012 | Deploy and check on Railway; dev stack check; accept ADR |
+| 009 | [Open the cited document from an answer](009-open-cited-document/spec.md) | In progress | — | Check by hand (T3) |
 
 ## Gaps against the constitution
 

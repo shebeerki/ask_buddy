@@ -1,9 +1,10 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowUp, BookOpen, FileText, Lightbulb, Sparkles, Square, Upload } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { ArrowUp, BookOpen, ExternalLink, FileText, Lightbulb, Sparkles, Square, Upload } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import Markdown from "react-markdown";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import remarkGfm from "remark-gfm";
+import { DocumentViewer, type CitedPassage, type ViewerDoc } from "../components/DocumentViewer";
 import { Alert, Spinner } from "../components/ui";
 import { ApiError, api } from "../lib/api";
 import { streamChat } from "../lib/sse";
@@ -371,7 +372,17 @@ function AssistantMessage({ message }: { message: UiMessage }) {
 
 function Sources({ sources, highlight }: { sources: Source[]; highlight: number | null }) {
   const [open, setOpen] = useState(false);
+  const [viewing, setViewing] = useState<Source | null>(null);
   const shown = open || highlight !== null ? sources : sources.slice(0, 3);
+  // Stable objects: the viewer fetches the file again whenever `doc` changes.
+  const doc = useMemo<ViewerDoc | null>(
+    () => (viewing ? { id: viewing.document_id, filename: viewing.filename, title: viewing.title } : null),
+    [viewing],
+  );
+  const cited = useMemo<CitedPassage | null>(
+    () => (viewing ? { n: viewing.n, page: viewing.page, text: viewing.snippet } : null),
+    [viewing],
+  );
   return (
     <div className="mt-4">
       <div className="mb-2 flex items-center gap-2 text-xs font-semibold text-ink-2">
@@ -393,9 +404,19 @@ function Sources({ sources, highlight }: { sources: Source[]; highlight: number 
             </div>
             {s.heading_path && <div className="mt-1 truncate text-ink-3">{s.heading_path}</div>}
             <p className="mt-1.5 line-clamp-3 text-ink-2">{s.snippet}</p>
+            <button
+              type="button"
+              onClick={() => setViewing(s)}
+              className="mt-2 inline-flex items-center gap-1 rounded-lg px-1.5 py-0.5 font-medium text-brand-ink hover:bg-brand-soft"
+              aria-label={`Open ${s.filename}${s.page !== null ? ` at page ${s.page}` : ""}`}
+            >
+              <ExternalLink className="size-3.5" aria-hidden />
+              {s.page !== null ? `Open at page ${s.page}` : "Open in document"}
+            </button>
           </div>
         ))}
       </div>
+      <DocumentViewer doc={doc} cited={cited} onClose={() => setViewing(null)} />
       {sources.length > 3 && highlight === null && (
         <button onClick={() => setOpen((v) => !v)} className="mt-2 text-xs font-medium text-brand-ink hover:underline">
           {open ? "Show fewer" : `Show all ${sources.length} sources`}

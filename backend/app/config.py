@@ -70,6 +70,10 @@ class Settings(BaseSettings):
     CHAT_HISTORY_MAX_MESSAGES: int = 40
     CHAT_HISTORY_KEEP_MESSAGES: int = 20
     PROMPT_CACHE_ENABLED: bool = True  # cache_control on the last earlier message (ADR 0011)
+    # Input guardrails (spec 010)
+    CHAT_MAX_QUESTION_CHARS: int = 4000
+    CHAT_RATE_LIMIT_PER_MINUTE: int = 10
+    CHAT_RATE_LIMIT_PER_DAY: int = 300
     RETRIEVAL_CANDIDATES: int = 50  # top k from each of BM25 and vector search
     RETRIEVAL_TOP_N: int = 8  # chunks given to the model after RRF
     RRF_K: int = 60

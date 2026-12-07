@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowUp, BookOpen, ExternalLink, FileText, Lightbulb, Sparkles, Square, Upload } from "lucide-react";
+import { ArrowUp, BookOpen, ExternalLink, FileText, Lightbulb, ShieldCheck, Sparkles, Square, Upload } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import Markdown from "react-markdown";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -28,6 +28,7 @@ interface UiMessage {
   status?: "complete" | "interrupted" | "failed";
   usage?: TurnUsage;
   error?: string;
+  notice?: string; // e.g. input guardrails changed what was sent (spec 010)
 }
 
 const SUGGESTIONS = [
@@ -156,6 +157,13 @@ export default function ChatPage() {
         (ev) => {
           switch (ev.event) {
             case "user_message":
+              if (ev.data.guardrails?.includes("secret_redacted") && ev.data.content !== undefined) {
+                const stored = ev.data.content;
+                updateAssistant(userKey, () => ({
+                  content: stored,
+                  notice: "A key or token was removed before sending, so it isn't shared or stored.",
+                }));
+              }
               queryClient.setQueryData<ChatSessionList>(SESSIONS_KEY, (old) => {
                 const items = old?.items.filter((s) => s.id !== ev.data.session_id) ?? [];
                 const now = new Date().toISOString();
@@ -226,10 +234,16 @@ export default function ChatPage() {
           <div className="space-y-7">
             {messages.map((m) =>
               m.role === "user" ? (
-                <div key={m.key} className="flex animate-rise justify-end">
+                <div key={m.key} className="flex animate-rise flex-col items-end">
                   <div className="max-w-[85%] rounded-2xl rounded-br-md bg-peach-soft px-4 py-2.5 text-[15px] whitespace-pre-wrap text-ink">
                     {m.content}
                   </div>
+                  {m.notice && (
+                    <p className="mt-1 flex max-w-[85%] items-center gap-1 text-[11px] text-ink-3">
+                      <ShieldCheck className="size-3.5 shrink-0" aria-hidden />
+                      {m.notice}
+                    </p>
+                  )}
                 </div>
               ) : (
                 <AssistantMessage key={m.key} message={m} />

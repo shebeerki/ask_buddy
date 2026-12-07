@@ -53,7 +53,12 @@ class ChatService:
         self.retriever = HybridRetriever(embedder, session_factory)
 
     async def answer(
-        self, user_id: uuid.UUID, session_id: uuid.UUID, question: str
+        self,
+        user_id: uuid.UUID,
+        session_id: uuid.UUID,
+        question: str,
+        *,
+        flags: list[str] | None = None,
     ) -> AsyncIterator[ChatEvent]:
         """Events, in order: `user_message`, `sources`, `delta`* (answer text as generated),
         then `done` or `error`."""
@@ -77,7 +82,15 @@ class ChatService:
                 await repo.rename_session(chat, title)
             await repo.touch_session(session_id)
         yield ChatEvent(
-            "user_message", {"id": user_message.id, "session_id": str(session_id), "title": title}
+            "user_message",
+            {
+                "id": user_message.id,
+                "session_id": str(session_id),
+                "title": title,
+                # The question as stored after the input guardrails (spec 010), and what they did.
+                "content": question,
+                "guardrails": flags or [],
+            },
         )
 
         # 2. Hybrid retrieval over this user's documents only.

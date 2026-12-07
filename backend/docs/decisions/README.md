@@ -7,8 +7,9 @@ Status values: `Proposed` → `Accepted` → `Superseded by NNNN`
 
 A plan names the decisions it depends on, and the decisions name their spec. A `Proposed`
 decision is accepted before the code that depends on it is written (see
-[`specs/README.md`](../../specs/README.md)). Decisions 0003–0007 were written alongside or
-after their code and are still `Proposed`: accepting them is a task in their spec.
+[`specs/README.md`](../../specs/README.md)). Decisions 0003–0007 and 0012 were written alongside
+or after their code; 0012, 0014 and 0015 record choices the owner made in conversation and are
+`Accepted`. The rest stay `Proposed` until reviewed: accepting them is a task in their spec.
 
 | # | Decision | Status | Date | Spec |
 | --- | --- | --- | --- | --- |
@@ -20,6 +21,11 @@ after their code and are still `Proposed`: accepting them is a task in their spe
 | 0006 | [Push notifications over a WebSocket, stored in Redis](0006-notifications-websocket-redis.md) | Proposed | 2026-12-04 | 004 |
 | 0007 | [Replace in place, keep the embedding cache, supersede stale runs](0007-keep-embedding-cache-on-replace-and-delete.md) | Proposed | 2026-12-05 | 005 |
 | 0011 | [Cache chat history with one breakpoint and batch-trimmed history](0011-prompt-caching-chat-history.md) | Proposed | 2026-12-06 | 007 |
-| 0012 | [Host on Railway: four Dockerfile services, one public origin](0012-host-on-railway.md) | Proposed | 2026-12-06 | 008 |
+| 0008 | [Run each environment on one EC2 instance with Docker Compose, managed by Terraform](0008-single-ec2-docker-compose.md) | Proposed, set aside (Railway chosen) | 2026-12-05 | 006 |
+| 0009 | [Store uploaded files behind a storage interface: local disk or S3](0009-file-storage-local-or-s3.md) | Proposed, set aside | 2026-12-05 | 006 |
+| 0010 | [Write log files to a dedicated EBS volume in production, stdout only in development](0010-log-files-on-ebs.md) | Proposed, set aside | 2026-12-05 | 006 |
+| 0012 | [Host on Railway: four Dockerfile services, one public origin](0012-host-on-railway.md) | Accepted | 2026-12-06 | 008 |
 | 0013 | [Embed with Voyage's API (voyage-4) instead of local voyage-4-nano](0013-embed-via-voyage-api.md) | Superseded by 0014 | 2026-12-07 | 002, 008 |
-| 0014 | [Embed with OpenAI text-embedding-3-small; remove Voyage](0014-embed-with-openai.md) | Proposed | 2026-12-07 | 002, 008 |
+| 0014 | [Embed with OpenAI text-embedding-3-small; remove Voyage](0014-embed-with-openai.md) | Accepted | 2026-12-07 | 002, 008 |
+| 0015 | [Don't call the model when there is nothing to answer from](0015-no-model-call-without-passages.md) | Accepted | 2026-12-07 | 003, 013 |
+| 0016 | [Guardrails as deterministic checks around the model](0016-deterministic-guardrails.md) | Proposed (branches, not merged) | 2026-12-07 | 010, 011 |

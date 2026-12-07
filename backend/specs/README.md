@@ -38,15 +38,17 @@ ADRs, checking the ACs by hand and closing test gaps. Don't do this for new feat
 | # | Feature | Status | Decisions | Still open |
 | --- | --- | --- | --- | --- |
 | 001 | Core hybrid retrieval (in-memory, CLI) | Done | — | Spec lives outside this repo (earlier lesson); its chunker was ported in 002 |
-| 002 | [Document upload and listing](002-document-upload/spec.md) | In progress | 0001, 0002, 0005 → 0013 → 0014 | Accept ADR 0014; tests for AC-4 (`EXPLAIN`), AC-7, AC-13, AC-15, AC-16, AC-18; frontend tests; manual AC check |
-| 003 | [Accounts, per-user documents and streaming chat](003-auth-chat/spec.md) | In progress (backfilled) | 0003, 0004 | Accept ADRs; Google sign-in by hand; retrieval eval set |
+| 002 | [Document upload and listing](002-document-upload/spec.md) | In progress | 0001, 0002, 0005 → 0013 → 0014 | Tests for AC-4 (`EXPLAIN`), AC-7, AC-13, AC-15, AC-16, AC-18; frontend tests; manual AC check |
+| 003 | [Accounts, per-user documents and streaming chat](003-auth-chat/spec.md) | In progress (backfilled) | 0003, 0004, 0015 | Accept ADRs 0003, 0004; Google sign-in by hand; retrieval eval set |
 | 004 | [Live notifications](004-live-notifications/spec.md) | In progress (backfilled) | 0006 | Accept ADR; AC-5/AC-6 by hand |
 | 005 | [View, replace and delete a document](005-document-actions/spec.md) | In progress (backfilled) | 0001, 0007 | Accept ADR; viewer by hand; frontend tests |
+| 006 | [AWS deployment](006-aws-deployment/spec.md) | Set aside (Railway chosen, ADR 0012) | 0008, 0009, 0010 | Finish or drop: storage settings, declared boto3/moto |
 | 007 | [Prompt caching for chat history](007-prompt-caching/spec.md) | In progress | 0011 | Real-API check (T5); accept ADR 0011 |
-| 008 | [Run AskBuddy on Railway](008-railway-deployment/spec.md) | In progress (backfilled) | 0012 | Deploy and check on Railway; dev stack check; accept ADR |
+| 008 | [Run AskBuddy on Railway](008-railway-deployment/spec.md) | In progress (backfilled) | 0012 | Deploy and check on Railway (volumes!); dev stack check |
 | 009 | [Open the cited document from an answer](009-open-cited-document/spec.md) | In progress | — | Check by hand (T3) |
+| 010–011 | Input and output guardrails | On branches `feat/input-guardrails`, `feat/output-guardrails` | 0016 | Review and merge |
 | 012 | [Responsive layout for phones, tablets and large screens](012-responsive-ui/spec.md) | In progress | — | Check on a real phone (iOS Safari, Android Chrome) |
-| 013 | [Upload documents from the chat](013-upload-from-chat/spec.md) | In progress | — | Try with the real backend |
+| 013 | [Upload documents from the chat](013-upload-from-chat/spec.md) | In progress | 0015 | Try with the real backend |
 
 ## Gaps against the constitution
 

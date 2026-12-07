@@ -1,6 +1,6 @@
 # 0008. Run each environment on one EC2 instance with Docker Compose, managed by Terraform
 
-- Status: Proposed
+- Status: Proposed, set aside on 2026-12-06 (the owner chose Railway, [ADR 0012](0012-host-on-railway.md); spec 006 paused)
 - Date: 2026-12-05
 - Related: spec 006, `infra/terraform/`, `deploy/docker-compose.prod.yml`, `deploy/Caddyfile`
 

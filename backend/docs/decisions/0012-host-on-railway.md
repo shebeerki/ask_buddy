@@ -1,6 +1,6 @@
 # 0012. Host on Railway: four Dockerfile services, one public origin
 
-- Status: Proposed
+- Status: Accepted (2026-12-07; chosen by the owner on 2026-12-06: "run all the services in railway")
 - Date: 2026-12-06
 - Related: spec 008, `docs/deploy-railway.md`, `docker-compose.railway.yml`. Spec 006 / ADR 0008
   (single EC2 instance) are set aside.

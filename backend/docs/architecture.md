@@ -1,4 +1,4 @@
-# Architecture: storage and retrieval
+# Architecture: storage, retrieval and answering
 
 How documents, chunks and embeddings are stored in Postgres (ParadeDB image, `paradedb/paradedb:pg18`)
 and how they are indexed for hybrid search. Sized for up to about **1 million chunks**.
@@ -22,7 +22,9 @@ that were compared are in [`vector-index-approaches.md`](vector-index-approaches
 search filters on it in both branches ([ADR 0003](decisions/0003-per-user-documents.md)).
 
 `EMBEDDING_DIM = 1024` (`app/db/models/base.py`) sets the size of both `vector` columns.
-Changing it needs a migration and re-embedding.
+Changing it needs a migration and re-embedding. Embeddings come from OpenAI
+`text-embedding-3-small`, requested at 1024 dimensions ([ADR 0014](decisions/0014-embed-with-openai.md));
+each chunk records the model that embedded it in `chunks.embedding_model`.
 
 ## Ingestion flow
 
@@ -46,6 +48,16 @@ upload ─▶ documents (status=pending)
 `replace_chunks` deletes a document's chunks on every reprocess. The cache is what keeps
 reprocessing, retries and duplicate text across documents from calling the provider again
 (see [ADR 0001](decisions/0001-embedding-cache-table.md)).
+
+Processing runs as a background task in the API process. Before storing, it locks the document
+row and checks that the file it embedded is still the current one; a document replaced or
+deleted meanwhile ends the run as *superseded* ([ADR 0007](decisions/0007-keep-embedding-cache-on-replace-and-delete.md)).
+Each status change is pushed to the owner's Redis stream and over the WebSocket
+([ADR 0006](decisions/0006-notifications-websocket-redis.md)).
+
+At startup (`recover_and_reindex`), documents left mid-processing go back to `pending`, and
+indexed documents whose chunks came from another embedding model are queued again, so a model
+switch re-embeds everything without a manual step ([ADR 0014](decisions/0014-embed-with-openai.md)).
 
 ## Indexes
 
@@ -71,9 +83,14 @@ pruning job needs it.
 
 ## Hybrid query
 
-1. BM25 branch: `content @@@ :query` with the filters, ranked by `pdb.score(id)`, top k (e.g. 50).
-2. Vector branch: same filters, `ORDER BY embedding <=> :qvec`, top k.
-3. Merge with Reciprocal Rank Fusion: `score = Σ 1 / (60 + rank)`; return the top n.
+0. Gate: if the user has no `indexed` document, nothing is searched and Claude is not called;
+   a fixed reply says to upload (or wait for processing). The same happens when retrieval
+   returns no passages ([ADR 0015](decisions/0015-no-model-call-without-passages.md)).
+1. BM25 branch: `content @@@ :query` with the filters, ranked by `pdb.score(id)`, top k (50).
+2. Vector branch: same filters plus `embedding_model = <the query's model>` (vectors of
+   different models aren't comparable), `ORDER BY embedding <=> :qvec`, top k. It runs while
+   the question is being embedded and BM25 is running.
+3. Merge with Reciprocal Rank Fusion: `score = Σ 1 / (60 + rank)`; return the top n (8).
 
 Settings for the vector branch, with `SET LOCAL` in the retrieval transaction:
 
@@ -82,8 +99,17 @@ SET LOCAL hnsw.ef_search = 200;                -- default 40; must be >= the bra
 SET LOCAL hnsw.iterative_scan = strict_order;  -- pgvector >= 0.8; filtered queries still return k rows, in exact order
 ```
 
-Filters (`owner_id`, `is_current`) apply in **both** branches (constitution rule 4). The answer is
-streamed to the browser over SSE ([ADR 0004](decisions/0004-chat-streaming-sse.md)).
+Filters (`owner_id`, `is_current`) apply in **both** branches (constitution rule 4).
+
+## Answering
+
+The prompt is the system prompt, the earlier turns of the chat and the passages as numbered
+`<source>` blocks. Earlier turns are sent in a batch-trimmed window (up to 40 messages, then the
+oldest 20 at a time) with one prompt-cache breakpoint on the last earlier message, so long chats
+reuse the cached prefix ([ADR 0011](decisions/0011-prompt-caching-chat-history.md)). Claude's
+answer is streamed to the browser over SSE ([ADR 0004](decisions/0004-chat-streaming-sse.md)) and
+saved with its sources; every model call writes an `llm_usage` row. Deterministic input and
+output guardrails around this step are proposed on branches ([ADR 0016](decisions/0016-deterministic-guardrails.md)).
 
 ## Capacity at 1M chunks (estimates)
 

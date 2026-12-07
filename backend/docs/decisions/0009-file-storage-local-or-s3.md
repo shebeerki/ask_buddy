@@ -1,6 +1,6 @@
 # 0009. Store uploaded files behind a storage interface: local disk or S3
 
-- Status: Proposed
+- Status: Proposed, set aside on 2026-12-06 (the owner chose Railway, [ADR 0012](0012-host-on-railway.md); spec 006 paused)
 - Date: 2026-12-05
 - Related: spec 006, `app/storage/`, `app/documents/service.py`, `app/ingestion/service.py`,
   `app/api/routes/documents.py`. Changes how specs 002 and 005 store files, not what they do.

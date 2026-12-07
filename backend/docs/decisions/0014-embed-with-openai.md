@@ -1,6 +1,6 @@
 # 0014. Embed with OpenAI text-embedding-3-small; remove Voyage
 
-- Status: Proposed
+- Status: Accepted (2026-12-07; chosen by the owner: "use text-embedding-3-small")
 - Date: 2026-12-07
 - Supersedes: [ADR 0013](0013-embed-via-voyage-api.md) (and, through it, [ADR 0005](0005-local-embeddings-voyage-4-nano.md))
 - Related: `app/llm/embeddings.py` (`OpenAIEmbedder`), `app/ingestion/service.py`

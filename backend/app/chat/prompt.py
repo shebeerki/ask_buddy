@@ -33,7 +33,8 @@ not repeated, so cite only the sources given with the latest question.
 # so it can't fall back on general knowledge.
 NO_DOCUMENTS_REPLY = (
     "I can only answer from your own notes, and none are ready yet. Upload a PDF, Markdown or "
-    "text file in your **Library**; once it shows **Ready**, ask me again."
+    "text file (with the button below, or in your **Library**); once it shows **Ready**, ask me "
+    "again."
 )
 PROCESSING_REPLY = (
     "Your notes are still being processed, so I can't search them yet. Ask again once they "

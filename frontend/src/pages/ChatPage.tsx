@@ -1,13 +1,29 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowUp, BookOpen, ExternalLink, FileText, Lightbulb, Sparkles, Square, Upload } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import {
+  ArrowUp,
+  BookOpen,
+  CloudUpload,
+  ExternalLink,
+  FileText,
+  Lightbulb,
+  Paperclip,
+  RotateCcw,
+  Sparkles,
+  Square,
+  Upload,
+  X,
+} from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import Markdown from "react-markdown";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import remarkGfm from "remark-gfm";
+import { StatusBadge } from "../components/DocumentStatus";
 import { DocumentViewer, type CitedPassage, type ViewerDoc } from "../components/DocumentViewer";
 import { Alert, Spinner } from "../components/ui";
 import { ApiError, api } from "../lib/api";
 import { streamChat } from "../lib/sse";
+import { useChatUploads, type ChatUpload } from "../lib/useChatUploads";
+import { ALLOWED, MAX_MB } from "../lib/uploads";
 import {
   totalInput,
   type ChatSession,
@@ -28,7 +44,10 @@ interface UiMessage {
   status?: "complete" | "interrupted" | "failed";
   usage?: TurnUsage;
   error?: string;
+  reason?: FixedReason; // a fixed reply: why there was no answer (spec 003 AC-8a, spec 013)
 }
+
+type FixedReason = "no_documents" | "processing" | "nothing_found";
 
 const SUGGESTIONS = [
   "Summarise the key ideas in my notes",
@@ -58,6 +77,12 @@ export default function ChatPage() {
     queryKey: ["documents", "count"],
     queryFn: () => api<DocumentList>("/api/v1/documents?limit=1"),
   });
+
+  // Uploads from the chat itself (spec 013): attach button, drop zone, empty state, reply actions.
+  const uploads = useChatUploads();
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [dragging, setDragging] = useState(false);
+  const pickFile = () => fileInput.current?.click();
 
   // Load a session's history when its id changes, except the one this page just created
   // (its messages are already on screen and streaming).
@@ -174,7 +199,12 @@ export default function ChatPage() {
             case "done":
               cancelAnimationFrame(frame);
               flush();
-              updateAssistant(assistantKey, () => ({ streaming: false, status: "complete", usage: ev.data.usage ?? undefined }));
+              updateAssistant(assistantKey, () => ({
+                streaming: false,
+                status: "complete",
+                usage: ev.data.usage ?? undefined,
+                ...(ev.data.reason ? { reason: ev.data.reason } : {}),
+              }));
               break;
             case "error":
               cancelAnimationFrame(frame);
@@ -205,8 +235,54 @@ export default function ChatPage() {
   const noDocuments = docs.data?.total === 0;
   const empty = messages.length === 0 && !loadingHistory;
 
+  /** The question just before an assistant message, to ask it again after an upload. */
+  function questionBefore(key: string): string | null {
+    const i = messages.findIndex((m) => m.key === key);
+    for (let j = i - 1; j >= 0; j--) if (messages[j]?.role === "user") return messages[j]?.content ?? null;
+    return null;
+  }
+
+  function onDrop(e: DragEvent) {
+    e.preventDefault();
+    setDragging(false);
+    const file = e.dataTransfer.files[0];
+    if (file) void uploads.upload(file);
+  }
+
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div
+      className="relative flex min-h-0 flex-1 flex-col"
+      onDragOver={(e) => {
+        if (!e.dataTransfer.types.includes("Files")) return;
+        e.preventDefault();
+        setDragging(true);
+      }}
+      onDragLeave={(e) => {
+        // Only when the pointer leaves the chat, not when it moves between its children.
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
+      }}
+      onDrop={onDrop}
+    >
+      {dragging && (
+        <div className="pointer-events-none absolute inset-2 z-20 grid place-items-center rounded-3xl border-2 border-dashed border-brand bg-brand-soft/80 backdrop-blur-sm">
+          <div className="text-center">
+            <CloudUpload className="mx-auto size-8 text-brand-ink" aria-hidden />
+            <p className="mt-2 font-semibold text-brand-ink">Drop to add it to your library</p>
+            <p className="text-sm text-ink-2">PDF, Markdown or plain text · up to {MAX_MB} MB</p>
+          </div>
+        </div>
+      )}
+      <input
+        ref={fileInput}
+        type="file"
+        accept={ALLOWED.join(",")}
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) void uploads.upload(file);
+          e.target.value = "";
+        }}
+      />
       <div
         ref={scrollRef}
         onScroll={(e) => {
@@ -222,7 +298,7 @@ export default function ChatPage() {
             </div>
           )}
           {loadError && <Alert>{loadError}</Alert>}
-          {empty && !loadError && <EmptyState noDocuments={noDocuments} onPick={send} />}
+          {empty && !loadError && <EmptyState noDocuments={noDocuments} onPick={send} onUpload={pickFile} />}
           <div className="space-y-7">
             {messages.map((m) =>
               m.role === "user" ? (
@@ -232,14 +308,29 @@ export default function ChatPage() {
                   </div>
                 </div>
               ) : (
-                <AssistantMessage key={m.key} message={m} />
+                <AssistantMessage
+                  key={m.key}
+                  message={m}
+                  onUpload={pickFile}
+                  // After a fixed reply: ask again once there is something to search.
+                  onRetry={
+                    m.reason && !streaming && (m.reason !== "no_documents" || uploads.anyReady)
+                      ? () => {
+                          const q = questionBefore(m.key);
+                          if (q) void send(q);
+                        }
+                      : undefined
+                  }
+                />
               ),
             )}
           </div>
         </div>
       </div>
 
+      <UploadTray items={uploads.items} onDismiss={uploads.dismiss} />
       <Composer
+        onAttach={pickFile}
         streaming={streaming}
         onSend={send}
         onStop={() => abortRef.current?.abort()}
@@ -249,7 +340,15 @@ export default function ChatPage() {
   );
 }
 
-function EmptyState({ noDocuments, onPick }: { noDocuments: boolean; onPick: (q: string) => void }) {
+function EmptyState({
+  noDocuments,
+  onPick,
+  onUpload,
+}: {
+  noDocuments: boolean;
+  onPick: (q: string) => void;
+  onUpload: () => void;
+}) {
   return (
     <div className="flex flex-col items-center pt-10 text-center sm:pt-20">
       <div className="relative">
@@ -263,12 +362,21 @@ function EmptyState({ noDocuments, onPick }: { noDocuments: boolean; onPick: (q:
         Answers come from your own notes and documents, with sources you can check.
       </p>
       {noDocuments ? (
-        <Link
-          to="/documents"
-          className="mt-8 inline-flex items-center gap-2 rounded-xl bg-brand px-5 py-3 text-sm font-semibold text-on-brand shadow-soft transition hover:bg-brand-hover hover:shadow-lift"
-        >
-          <Upload className="size-4" /> Upload your first notes
-        </Link>
+        <div className="mt-8 flex flex-col items-center gap-3">
+          <button
+            type="button"
+            onClick={onUpload}
+            className="inline-flex items-center gap-2 rounded-xl bg-brand px-5 py-3 text-sm font-semibold text-on-brand shadow-soft transition hover:bg-brand-hover hover:shadow-lift"
+          >
+            <Upload className="size-4" /> Upload your first notes
+          </button>
+          <p className="text-xs text-ink-3">
+            or drop a file here · PDF, Markdown or text ·{" "}
+            <Link to="/documents" className="font-medium text-brand-ink hover:underline">
+              open your library
+            </Link>
+          </p>
+        </div>
       ) : (
         <div className="mt-8 grid w-full gap-2.5 sm:grid-cols-3">
           {SUGGESTIONS.map((s, i) => (
@@ -294,7 +402,15 @@ function linkCitations(text: string): string {
   return text.replace(/\[(\d{1,2})\](?!\()/g, "[$1](#cite-$1)");
 }
 
-function AssistantMessage({ message }: { message: UiMessage }) {
+function AssistantMessage({
+  message,
+  onUpload,
+  onRetry,
+}: {
+  message: UiMessage;
+  onUpload: () => void;
+  onRetry?: () => void;
+}) {
   const [highlight, setHighlight] = useState<number | null>(null);
   const waiting = message.streaming && !message.content;
 
@@ -350,6 +466,28 @@ function AssistantMessage({ message }: { message: UiMessage }) {
               {linkCitations(message.content)}
             </Markdown>
             {message.streaming && <span className="ml-0.5 inline-block h-4 w-2 animate-blink rounded-sm bg-brand align-middle" />}
+          </div>
+        )}
+        {message.reason && !message.streaming && (
+          <div className="mt-3 flex flex-wrap gap-2">
+            {message.reason !== "processing" && (
+              <button
+                type="button"
+                onClick={onUpload}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-brand px-3.5 py-2 text-sm font-semibold text-on-brand shadow-soft transition hover:bg-brand-hover"
+              >
+                <Upload className="size-4" aria-hidden /> Upload a file
+              </button>
+            )}
+            {onRetry && (
+              <button
+                type="button"
+                onClick={onRetry}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-surface px-3.5 py-2 text-sm font-semibold text-ink shadow-soft transition hover:bg-surface-2"
+              >
+                <RotateCcw className="size-4" aria-hidden /> Ask again
+              </button>
+            )}
           </div>
         )}
         {message.status === "interrupted" && !message.streaming && (
@@ -436,11 +574,13 @@ function Sources({ sources, highlight }: { sources: Source[]; highlight: number 
 }
 
 function Composer({
+  onAttach,
   streaming,
   onSend,
   onStop,
   placeholder,
 }: {
+  onAttach: () => void;
   streaming: boolean;
   onSend: (text: string) => void;
   onStop: () => void;
@@ -473,6 +613,15 @@ function Composer({
     <div className="bg-gradient-to-t from-canvas via-canvas to-transparent px-3 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-5">
       <div className="mx-auto max-w-3xl 2xl:max-w-4xl">
         <div className="flex items-end gap-2 rounded-3xl border border-line bg-surface p-2 shadow-lift transition focus-within:border-brand/50 focus-within:ring-4 focus-within:ring-brand/10">
+          <button
+            type="button"
+            onClick={onAttach}
+            className="grid size-10 shrink-0 place-items-center rounded-2xl text-ink-3 transition hover:bg-surface-2 hover:text-ink sm:size-9"
+            aria-label="Add a document"
+            title="Add a document (PDF, Markdown, text)"
+          >
+            <Paperclip className="size-4.5" />
+          </button>
           <textarea
             ref={ref}
             rows={1}
@@ -507,6 +656,50 @@ function Composer({
           Enter to send · Shift+Enter for a new line · Answers can be wrong, so check the sources.
         </p>
       </div>
+    </div>
+  );
+}
+
+/** Files uploaded from the chat, with live status (spec 013 AC-3). */
+function UploadTray({ items, onDismiss }: { items: ChatUpload[]; onDismiss: (key: string) => void }) {
+  if (items.length === 0) return null;
+  return (
+    <div className="px-3 sm:px-6">
+      <ul className="mx-auto flex max-w-3xl flex-wrap gap-2 pb-1 2xl:max-w-4xl" aria-label="Uploads">
+        {items.map((u) => (
+          <li
+            key={u.key}
+            className="flex max-w-full animate-rise items-center gap-2 rounded-2xl border border-line bg-surface py-1.5 pr-1.5 pl-2.5 text-xs shadow-soft"
+          >
+            <FileText className="size-3.5 shrink-0 text-ink-3" aria-hidden />
+            <span className="min-w-0 truncate font-medium text-ink" title={u.filename}>
+              {u.filename}
+            </span>
+            {u.progress !== null ? (
+              <span className="flex items-center gap-1.5 text-ink-3">
+                <span className="h-1.5 w-14 overflow-hidden rounded-full bg-surface-2" aria-hidden>
+                  <span className="block h-full rounded-full bg-brand" style={{ width: `${Math.round(u.progress * 100)}%` }} />
+                </span>
+                {Math.round(u.progress * 100)}%
+              </span>
+            ) : u.status ? (
+              <StatusBadge status={u.status} />
+            ) : u.error ? null : (
+              <Spinner className="size-3.5 text-ink-3" />
+            )}
+            {u.error && <span className="min-w-0 truncate text-danger-ink" title={u.error}>{u.error}</span>}
+            {u.note && !u.error && <span className="min-w-0 truncate text-ink-3" title={u.note}>{u.note}</span>}
+            <button
+              type="button"
+              onClick={() => onDismiss(u.key)}
+              className="grid size-7 shrink-0 place-items-center rounded-lg text-ink-3 hover:bg-surface-2 hover:text-ink"
+              aria-label={`Dismiss ${u.filename}`}
+            >
+              <X className="size-3.5" />
+            </button>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

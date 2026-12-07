@@ -10,7 +10,15 @@ export type ChatStreamEvent =
   | { event: "sources"; data: { sources: Source[] } }
   | { event: "delta"; data: { text: string } }
   // usage is null when the reply didn't come from the model (no documents or no passages found).
-  | { event: "done"; data: { message_id: number | null; usage: TurnUsage | null } }
+  | {
+      event: "done";
+      data: {
+        message_id: number | null;
+        usage: TurnUsage | null;
+        // set on fixed replies: why there was no answer (spec 013 offers the next step)
+        reason?: "no_documents" | "processing" | "nothing_found";
+      };
+    }
   | { event: "error"; data: { detail: string; message_id?: number | null } };
 
 export async function streamChat(

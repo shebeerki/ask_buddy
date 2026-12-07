@@ -50,7 +50,7 @@ return to.
   prompt: when the user has no document ready to search, or retrieval returns no passages,
   Claude is not called. A fixed reply says so (and whether files are still processing), is
   streamed and saved like an answer, and no chat usage row is written. The `done` event carries
-  `usage: null`.
+  `usage: null` and `reason` (`no_documents`, `processing` or `nothing_found`; spec 013).
 
 ### History (US-4)
 - **AC-9** Each chat is saved with its messages and sources. The sidebar lists the user's chats,

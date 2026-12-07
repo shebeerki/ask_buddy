@@ -46,6 +46,7 @@ ADRs, checking the ACs by hand and closing test gaps. Don't do this for new feat
 | 008 | [Run AskBuddy on Railway](008-railway-deployment/spec.md) | In progress (backfilled) | 0012 | Deploy and check on Railway; dev stack check; accept ADR |
 | 009 | [Open the cited document from an answer](009-open-cited-document/spec.md) | In progress | — | Check by hand (T3) |
 | 012 | [Responsive layout for phones, tablets and large screens](012-responsive-ui/spec.md) | In progress | — | Check on a real phone (iOS Safari, Android Chrome) |
+| 013 | [Upload documents from the chat](013-upload-from-chat/spec.md) | In progress | — | Try with the real backend |
 
 ## Gaps against the constitution
 

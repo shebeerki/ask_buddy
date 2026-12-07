@@ -1,26 +1,23 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  AlertCircle,
-  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   CloudUpload,
   Eye,
   FilePen,
   FileText,
-  LoaderCircle,
   Trash2,
 } from "lucide-react";
 import { useRef, useState, type DragEvent, type ReactNode } from "react";
 import { DocumentViewer } from "../components/DocumentViewer";
+import { StatusBadge } from "../components/DocumentStatus";
 import { useToast } from "../components/Toaster";
 import { Alert, Button, Modal, Spinner } from "../components/ui";
 import { ApiError, api, uploadWithProgress } from "../lib/api";
 import { removeDocument, useLiveStatus } from "../lib/notifications";
-import type { DocumentItem, DocumentList, DocumentStatus } from "../lib/types";
+import type { DocumentItem, DocumentList } from "../lib/types";
+import { ALLOWED, MAX_MB, checkFile, formatSize, typeLabel } from "../lib/uploads";
 
-const MAX_MB = 20;
-const ALLOWED = [".pdf", ".md", ".txt"];
 const PAGE_SIZE = 20;
 
 export default function DocumentsPage() {
@@ -282,24 +279,6 @@ function DocCard({ doc, replacing, onView, onReplace, onDelete }: RowProps) {
   );
 }
 
-// Status is text plus colour plus an icon, never colour alone (AC-14).
-const STATUS: Record<DocumentStatus, { label: string; className: string; icon: typeof CheckCircle2; spin?: boolean }> = {
-  pending: { label: "Queued", className: "bg-surface-2 text-ink-2", icon: LoaderCircle, spin: true },
-  processing: { label: "Processing", className: "bg-warn-soft text-warn-ink", icon: LoaderCircle, spin: true },
-  indexed: { label: "Ready", className: "bg-success-soft text-success-ink", icon: CheckCircle2 },
-  failed: { label: "Failed", className: "bg-danger-soft text-danger-ink", icon: AlertCircle },
-};
-
-function StatusBadge({ status }: { status: DocumentStatus }) {
-  const { label, className, icon: Icon, spin } = STATUS[status];
-  return (
-    <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${className}`}>
-      <Icon className={`size-3.5 ${spin ? "animate-spin" : ""}`} aria-hidden />
-      {label}
-    </span>
-  );
-}
-
 function UploadZone({ onUploaded }: { onUploaded: () => void }) {
   const input = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
@@ -509,22 +488,4 @@ function DeleteDialog({ doc, onClose }: { doc: DocumentItem | null; onClose: () 
       </div>
     </Modal>
   );
-}
-
-/** Checked again by the server; this just saves a pointless upload (AC-9). */
-function checkFile(file: File): string | null {
-  const ext = file.name.slice(file.name.lastIndexOf(".")).toLowerCase();
-  if (!ALLOWED.includes(ext)) return `Only ${ALLOWED.join(", ")} files are supported.`;
-  if (file.size > MAX_MB * 1024 * 1024) return `This file is larger than the ${MAX_MB} MB limit.`;
-  return null;
-}
-
-function typeLabel(mime: string): string {
-  return { "application/pdf": "PDF", "text/markdown": "Markdown", "text/plain": "Text" }[mime] ?? mime;
-}
-
-function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }

@@ -91,8 +91,9 @@ class ChatService:
             busy = documents.get(DocumentStatus.pending.value, 0) + documents.get(
                 DocumentStatus.processing.value, 0
             )
+            reason = "processing" if busy else "no_documents"
             reply = PROCESSING_REPLY if busy else NO_DOCUMENTS_REPLY
-            async for event in self._fixed_reply(session_id, reply, sources_sent=False):
+            async for event in self._fixed_reply(session_id, reply, reason, sources_sent=False):
                 yield event
             return
 
@@ -118,7 +119,7 @@ class ChatService:
         )
         if not retrieval.chunks:
             async for event in self._fixed_reply(
-                session_id, NOTHING_FOUND_REPLY, sources_sent=True
+                session_id, NOTHING_FOUND_REPLY, "nothing_found", sources_sent=True
             ):
                 yield event
             return
@@ -170,7 +171,7 @@ class ChatService:
         )
 
     async def _fixed_reply(
-        self, session_id: uuid.UUID, reply: str, *, sources_sent: bool
+        self, session_id: uuid.UUID, reply: str, reason: str, *, sources_sent: bool
     ) -> AsyncIterator[ChatEvent]:
         """Stream and save a reply that didn't come from the model (spec 003 AC-8a)."""
         if not sources_sent:
@@ -187,8 +188,11 @@ class ChatService:
                 message_id = message.id
         except Exception:
             logger.exception("saving chat turn failed", extra={"session_id": str(session_id)})
-        logger.info("answered without the model", extra={"session_id": str(session_id)})
-        yield ChatEvent("done", {"message_id": message_id, "usage": None})
+        logger.info(
+            "answered without the model", extra={"session_id": str(session_id), "reason": reason}
+        )
+        # reason lets the UI offer the right next step, e.g. upload a file (spec 013).
+        yield ChatEvent("done", {"message_id": message_id, "usage": None, "reason": reason})
 
     async def _finish(
         self,

@@ -80,12 +80,13 @@ async def ask(
 
 
 async def assert_fixed_reply(
-    events: list[tuple[str, dict[str, Any]]], sid: str, reply: str
+    events: list[tuple[str, dict[str, Any]]], sid: str, reply: str, reason: str
 ) -> None:
     assert [name for name, _ in events] == ["user_message", "sources", "delta", "done"]
     assert events[1][1] == {"sources": []}
     assert events[2][1]["text"] == reply
     assert events[3][1]["usage"] is None
+    assert events[3][1]["reason"] == reason
     async with SessionFactory() as session:
         stored = (
             await session.execute(
@@ -111,7 +112,7 @@ async def test_no_documents_means_no_model_call(
     embedder, chat_model = fakes
     headers = await signup(client, emails)
     events, sid = await ask(client, headers, "What is the capital of France?")
-    await assert_fixed_reply(events, sid, NO_DOCUMENTS_REPLY)
+    await assert_fixed_reply(events, sid, NO_DOCUMENTS_REPLY, "no_documents")
     assert chat_model.requests == []  # Claude was never asked
     assert embedder.calls == []  # nor was the question embedded
 
@@ -129,7 +130,7 @@ async def test_documents_still_processing_get_their_own_reply(
             .values(status=DocumentStatus.processing.value)
         )
     events, sid = await ask(client, headers, "refunds?")
-    await assert_fixed_reply(events, sid, PROCESSING_REPLY)
+    await assert_fixed_reply(events, sid, PROCESSING_REPLY, "processing")
     assert chat_model.requests == []
 
 
@@ -143,7 +144,7 @@ async def test_no_matching_passages_means_no_model_call(
     # matches nothing in BM25: retrieval returns no passages.
     embeddings_module._embedder = FakeEmbedder(model=f"other-{uuid.uuid4().hex[:8]}")
     events, sid = await ask(client, headers, "zxqvbn")
-    await assert_fixed_reply(events, sid, NOTHING_FOUND_REPLY)
+    await assert_fixed_reply(events, sid, NOTHING_FOUND_REPLY, "nothing_found")
     assert chat_model.requests == []
 
 

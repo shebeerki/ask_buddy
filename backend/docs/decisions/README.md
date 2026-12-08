@@ -28,4 +28,6 @@ or after their code; 0012, 0014 and 0015 record choices the owner made in conver
 | 0013 | [Embed with Voyage's API (voyage-4) instead of local voyage-4-nano](0013-embed-via-voyage-api.md) | Superseded by 0014 | 2026-12-07 | 002, 008 |
 | 0014 | [Embed with OpenAI text-embedding-3-small; remove Voyage](0014-embed-with-openai.md) | Accepted | 2026-12-07 | 002, 008 |
 | 0015 | [Don't call the model when there is nothing to answer from](0015-no-model-call-without-passages.md) | Accepted | 2026-12-07 | 003, 013 |
+| 0017 | [Paginate lists with signed keyset cursors](0017-cursor-pagination.md) | Accepted | 2026-12-08 | 014 |
+| 0018 | [A topic's scope is an explicit document list, filtered inside both search branches](0018-topic-scope-as-document-list.md) | Proposed | 2026-12-08 | 014 |
 | 0016 | [Guardrails as deterministic checks around the model](0016-deterministic-guardrails.md) | Proposed (branches, not merged) | 2026-12-07 | 010, 011 |

@@ -8,10 +8,13 @@ import { ToastProvider } from "./components/Toaster";
 import { NotificationsProvider } from "./lib/notifications";
 import { ApiError } from "./lib/api";
 import { migrateLegacyStorage } from "./lib/storage";
+import { applyTheme } from "./lib/theme";
 import "./index.css";
 
 // Before anything reads storage: carry the sign-in over from the old app name.
 migrateLegacyStorage();
+// Before the first paint, so a chosen theme doesn't flash the system one.
+applyTheme();
 
 const queryClient = new QueryClient({
   defaultOptions: {

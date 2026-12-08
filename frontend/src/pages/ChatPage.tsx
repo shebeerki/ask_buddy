@@ -5,6 +5,7 @@ import {
   CloudUpload,
   ExternalLink,
   FileText,
+  Layers,
   Lightbulb,
   Paperclip,
   RotateCcw,
@@ -13,14 +14,28 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type KeyboardEvent,
+} from "react";
 import Markdown from "react-markdown";
 import { Link, useNavigate, useParams } from "react-router-dom";
+import { useAuth } from "../auth/AuthProvider";
 import remarkGfm from "remark-gfm";
 import { StatusBadge } from "../components/DocumentStatus";
 import { DocumentViewer, type CitedPassage, type ViewerDoc } from "../components/DocumentViewer";
 import { Alert, Spinner } from "../components/ui";
 import { ApiError, api } from "../lib/api";
+import { useMediaQuery, WIDE } from "../lib/panes";
+import { SESSIONS_KEY } from "../lib/queryKeys";
 import { streamChat } from "../lib/sse";
 import { useChatUploads, type ChatUpload } from "../lib/useChatUploads";
 import { ALLOWED, MAX_MB } from "../lib/uploads";
@@ -33,7 +48,6 @@ import {
   type Source,
   type TurnUsage,
 } from "../lib/types";
-import { SESSIONS_KEY } from "./AppLayout";
 
 interface UiMessage {
   key: string;
@@ -57,6 +71,9 @@ const SUGGESTIONS = [
 
 const SUGGESTION_TONES = ["bg-brand-soft text-brand-ink", "bg-peach-soft text-peach-ink", "bg-lavender-soft text-lavender-ink"];
 
+/** Opens a cited document: in the pane beside the chat on wide screens, as a sheet otherwise. */
+const OpenDocument = createContext<(source: Source) => void>(() => {});
+
 let keySeq = 0;
 const newKey = () => `m${++keySeq}`;
 
@@ -72,6 +89,20 @@ export default function ChatPage() {
   const justCreatedRef = useRef<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(true);
+
+  const { user } = useAuth();
+  const wide = useMediaQuery(WIDE);
+  const [viewing, setViewing] = useState<Source | null>(null);
+  // Stable objects: the viewer fetches the file again whenever `doc` changes.
+  const viewingDoc = useMemo<ViewerDoc | null>(
+    () => (viewing ? { id: viewing.document_id, filename: viewing.filename, title: viewing.title } : null),
+    [viewing],
+  );
+  const viewingCited = useMemo<CitedPassage | null>(
+    () => (viewing ? { n: viewing.n, page: viewing.page, text: viewing.snippet } : null),
+    [viewing],
+  );
+  const closeViewer = useCallback(() => setViewing(null), []);
 
   const docs = useQuery({
     queryKey: ["documents", "count"],
@@ -93,6 +124,7 @@ export default function ChatPage() {
     }
     abortRef.current?.abort(); // switching chats stops any answer in progress
     setLoadError(null);
+    setViewing(null);
     if (!sessionId) {
       setMessages([]);
       return;
@@ -233,6 +265,8 @@ export default function ChatPage() {
   }
 
   const noDocuments = docs.data?.total === 0;
+  const docCount = docs.data?.total ?? null;
+  const firstName = (user?.full_name || "").trim().split(/\s+/)[0] || null;
   const empty = messages.length === 0 && !loadingHistory;
 
   /** The question just before an assistant message, to ask it again after an upload. */
@@ -250,8 +284,10 @@ export default function ChatPage() {
   }
 
   return (
+    <OpenDocument.Provider value={setViewing}>
+    <div className="relative flex min-h-0 flex-1">
     <div
-      className="relative flex min-h-0 flex-1 flex-col"
+      className="relative flex min-h-0 min-w-0 flex-1 flex-col"
       onDragOver={(e) => {
         if (!e.dataTransfer.types.includes("Files")) return;
         e.preventDefault();
@@ -298,12 +334,14 @@ export default function ChatPage() {
             </div>
           )}
           {loadError && <Alert>{loadError}</Alert>}
-          {empty && !loadError && <EmptyState noDocuments={noDocuments} onPick={send} onUpload={pickFile} />}
+          {empty && !loadError && (
+            <EmptyState firstName={firstName} docCount={docCount} noDocuments={noDocuments} onPick={send} onUpload={pickFile} />
+          )}
           <div className="space-y-7">
             {messages.map((m) =>
               m.role === "user" ? (
                 <div key={m.key} className="flex animate-rise justify-end">
-                  <div className="max-w-[88%] rounded-2xl rounded-br-md bg-peach-soft px-4 py-2.5 text-[15px] break-words whitespace-pre-wrap text-ink sm:max-w-[85%]">
+                  <div className="max-w-[88%] rounded-3xl rounded-br-lg bg-surface-2 px-4 py-2.5 text-[15px] break-words whitespace-pre-wrap text-ink sm:max-w-[85%]">
                     {m.content}
                   </div>
                 </div>
@@ -335,47 +373,69 @@ export default function ChatPage() {
         onSend={send}
         onStop={() => abortRef.current?.abort()}
         placeholder={noDocuments ? "Upload your notes first, then ask about them…" : "Ask anything about your notes…"}
+        docCount={docCount}
       />
     </div>
+    {/* The cited document: a pane beside the chat from 1280 px, over it at 1024–1279 px
+        (spec 015 AC-2, plan "Risks"), and today's full-screen sheet below 1024 px. */}
+    {wide && viewing && (
+      <aside
+        aria-label="Document"
+        className="absolute inset-y-0 right-0 z-20 w-[min(36rem,92%)] animate-rise border-l border-line bg-surface shadow-lift xl:static xl:z-auto xl:w-[46%] xl:max-w-3xl xl:shadow-none xl:rounded-r-3xl"
+      >
+        <DocumentViewer variant="pane" doc={viewingDoc} cited={viewingCited} onClose={closeViewer} />
+      </aside>
+    )}
+    {!wide && <DocumentViewer doc={viewingDoc} cited={viewingCited} onClose={closeViewer} />}
+    </div>
+    </OpenDocument.Provider>
   );
 }
 
 function EmptyState({
+  firstName,
+  docCount,
   noDocuments,
   onPick,
   onUpload,
 }: {
+  firstName: string | null;
+  docCount: number | null;
   noDocuments: boolean;
   onPick: (q: string) => void;
   onUpload: () => void;
 }) {
   return (
-    <div className="flex flex-col items-center pt-10 text-center sm:pt-20">
-      <div className="relative">
-        <div className="absolute inset-0 -z-10 scale-150 rounded-full bg-peach-soft blur-2xl" />
-        <div className="grid size-16 place-items-center rounded-3xl bg-brand-soft text-brand-ink shadow-soft">
-          <Sparkles className="size-7" />
-        </div>
+    <div className="pt-8 sm:pt-16">
+      <div className="grid size-12 place-items-center rounded-2xl bg-brand-soft text-brand-ink">
+        <Sparkles className="size-6" aria-hidden />
       </div>
-      <h1 className="mt-6 font-display text-3xl font-semibold tracking-tight">What are we learning today?</h1>
-      <p className="mt-2 max-w-md text-ink-2">
-        Answers come from your own notes and documents, with sources you can check.
+      <h1 className="mt-5 font-display text-4xl font-semibold tracking-tight text-balance sm:text-5xl">
+        {firstName ? `Hi ${firstName}, what are we studying?` : "What are we studying today?"}
+      </h1>
+      <p className="mt-3 max-w-xl text-ink-2">
+        {docCount ? `Searching all ${docCount} of your documents. ` : ""}
+        Answers come only from your notes, with sources you can check.
       </p>
       {noDocuments ? (
-        <div className="mt-8 flex flex-col items-center gap-3">
-          <button
-            type="button"
-            onClick={onUpload}
-            className="inline-flex items-center gap-2 rounded-xl bg-brand px-5 py-3 text-sm font-semibold text-on-brand shadow-soft transition hover:bg-brand-hover hover:shadow-lift"
-          >
-            <Upload className="size-4" /> Upload your first notes
-          </button>
-          <p className="text-xs text-ink-3">
-            or drop a file here · PDF, Markdown or text ·{" "}
-            <Link to="/documents" className="font-medium text-brand-ink hover:underline">
-              open your library
-            </Link>
-          </p>
+        <div className="mt-8 rounded-3xl border border-line bg-canvas p-6">
+          <h2 className="font-display text-xl font-semibold">Start with your notes</h2>
+          <p className="mt-1 text-sm text-ink-2">Upload a PDF, Markdown or text file. Once it shows Ready, ask anything about it.</p>
+          <div className="mt-5 flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={onUpload}
+              className="inline-flex items-center gap-2 rounded-full bg-action px-5 py-3 text-sm font-semibold text-on-action transition hover:bg-action-hover"
+            >
+              <Upload className="size-4" aria-hidden /> Upload your first notes
+            </button>
+            <span className="text-xs text-ink-3">
+              or drop a file here ·{" "}
+              <Link to="/documents" className="font-medium text-brand-ink hover:underline">
+                open your library
+              </Link>
+            </span>
+          </div>
         </div>
       ) : (
         <div className="mt-8 grid w-full gap-2.5 sm:grid-cols-3">
@@ -383,10 +443,10 @@ function EmptyState({
             <button
               key={s}
               onClick={() => onPick(s)}
-              className="group rounded-2xl border border-line bg-surface p-4 text-left text-sm text-ink shadow-soft transition hover:-translate-y-0.5 hover:border-brand/40 hover:shadow-lift"
+              className="group rounded-2xl border border-line bg-canvas p-4 text-left text-sm font-medium text-ink transition hover:-translate-y-0.5 hover:border-line-strong hover:bg-surface"
             >
-              <span className={`mb-2 grid size-7 place-items-center rounded-lg ${SUGGESTION_TONES[i % SUGGESTION_TONES.length]}`}>
-                <Lightbulb className="size-3.5" aria-hidden />
+              <span className={`mb-3 grid size-8 place-items-center rounded-xl ${SUGGESTION_TONES[i % SUGGESTION_TONES.length]}`}>
+                <Lightbulb className="size-4" aria-hidden />
               </span>
               {s}
             </button>
@@ -416,7 +476,7 @@ function AssistantMessage({
 
   return (
     <div className="flex animate-rise gap-3.5">
-      <div className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-xl bg-brand text-on-brand shadow-soft">
+      <div className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-full bg-brand-soft text-brand-ink">
         <Sparkles className="size-4" />
       </div>
       <div className="min-w-0 flex-1">
@@ -474,7 +534,7 @@ function AssistantMessage({
               <button
                 type="button"
                 onClick={onUpload}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-brand px-3.5 py-2 text-sm font-semibold text-on-brand shadow-soft transition hover:bg-brand-hover"
+                className="inline-flex items-center gap-1.5 rounded-full bg-action px-3.5 py-2 text-sm font-semibold text-on-action transition hover:bg-action-hover"
               >
                 <Upload className="size-4" aria-hidden /> Upload a file
               </button>
@@ -483,7 +543,7 @@ function AssistantMessage({
               <button
                 type="button"
                 onClick={onRetry}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-surface px-3.5 py-2 text-sm font-semibold text-ink shadow-soft transition hover:bg-surface-2"
+                className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 py-2 text-sm font-semibold text-ink transition hover:bg-surface-2"
               >
                 <RotateCcw className="size-4" aria-hidden /> Ask again
               </button>
@@ -516,17 +576,8 @@ function AssistantMessage({
 
 function Sources({ sources, highlight }: { sources: Source[]; highlight: number | null }) {
   const [open, setOpen] = useState(false);
-  const [viewing, setViewing] = useState<Source | null>(null);
+  const openDocument = useContext(OpenDocument);
   const shown = open || highlight !== null ? sources : sources.slice(0, 3);
-  // Stable objects: the viewer fetches the file again whenever `doc` changes.
-  const doc = useMemo<ViewerDoc | null>(
-    () => (viewing ? { id: viewing.document_id, filename: viewing.filename, title: viewing.title } : null),
-    [viewing],
-  );
-  const cited = useMemo<CitedPassage | null>(
-    () => (viewing ? { n: viewing.n, page: viewing.page, text: viewing.snippet } : null),
-    [viewing],
-  );
   return (
     <div className="mt-4">
       <div className="mb-2 flex items-center gap-2 text-xs font-semibold text-ink-2">
@@ -538,7 +589,7 @@ function Sources({ sources, highlight }: { sources: Source[]; highlight: number 
           <div
             key={s.chunk_id}
             className={`rounded-xl border p-3 text-xs transition ${
-              highlight === s.n ? "border-brand/50 bg-brand-soft shadow-soft" : "border-line bg-surface"
+              highlight === s.n ? "border-brand/50 bg-brand-soft" : "border-line bg-canvas"
             }`}
           >
             <div className="flex items-center gap-2 text-ink">
@@ -553,7 +604,7 @@ function Sources({ sources, highlight }: { sources: Source[]; highlight: number 
             <p className="mt-1.5 line-clamp-3 text-ink-2">{s.snippet}</p>
             <button
               type="button"
-              onClick={() => setViewing(s)}
+              onClick={() => openDocument(s)}
               className="mt-2 inline-flex items-center gap-1 rounded-lg px-1.5 py-0.5 font-medium text-brand-ink hover:bg-brand-soft"
               aria-label={`Open ${s.filename}${s.page !== null ? ` at page ${s.page}` : ""}`}
             >
@@ -563,7 +614,6 @@ function Sources({ sources, highlight }: { sources: Source[]; highlight: number 
           </div>
         ))}
       </div>
-      <DocumentViewer doc={doc} cited={cited} onClose={() => setViewing(null)} />
       {sources.length > 3 && highlight === null && (
         <button onClick={() => setOpen((v) => !v)} className="mt-2 text-xs font-medium text-brand-ink hover:underline">
           {open ? "Show fewer" : `Show all ${sources.length} sources`}
@@ -579,12 +629,14 @@ function Composer({
   onSend,
   onStop,
   placeholder,
+  docCount,
 }: {
   onAttach: () => void;
   streaming: boolean;
   onSend: (text: string) => void;
   onStop: () => void;
   placeholder: string;
+  docCount: number | null;
 }) {
   const [text, setText] = useState("");
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -610,13 +662,24 @@ function Composer({
   }
 
   return (
-    <div className="bg-gradient-to-t from-canvas via-canvas to-transparent px-3 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-5">
+    <div className="bg-gradient-to-t from-surface via-surface to-transparent px-3 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-5">
       <div className="mx-auto max-w-3xl 2xl:max-w-4xl">
-        <div className="flex items-end gap-2 rounded-3xl border border-line bg-surface p-2 shadow-lift transition focus-within:border-brand/50 focus-within:ring-4 focus-within:ring-brand/10">
+        {/* What this question will search (spec 015 AC-5). Topics (spec 014) narrow it. */}
+        <div className="mb-2 flex">
+          <Link
+            to="/documents"
+            className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-ink-2 transition hover:bg-surface-2 hover:text-ink"
+            title="Searching all your documents. Manage them in the Library."
+          >
+            <Layers className="size-3.5" aria-hidden />
+            {docCount === null ? "All documents" : `All documents · ${docCount}`}
+          </Link>
+        </div>
+        <div className="flex items-end gap-1.5 rounded-[1.75rem] border border-line-strong/70 bg-canvas p-2 transition focus-within:border-ink-3 focus-within:bg-surface">
           <button
             type="button"
             onClick={onAttach}
-            className="grid size-10 shrink-0 place-items-center rounded-2xl text-ink-3 transition hover:bg-surface-2 hover:text-ink sm:size-9"
+            className="grid size-10 shrink-0 place-items-center rounded-full text-ink-3 transition hover:bg-surface-2 hover:text-ink sm:size-9"
             aria-label="Add a document"
             title="Add a document (PDF, Markdown, text)"
           >
@@ -630,12 +693,12 @@ function Composer({
             onKeyDown={onKeyDown}
             placeholder={placeholder}
             aria-label="Message"
-            className="scrollbar-thin max-h-[200px] min-w-0 flex-1 resize-none bg-transparent px-2.5 py-2 text-base text-ink placeholder:text-ink-3 focus:outline-none focus-visible:outline-none sm:text-[15px]"
+            className="scrollbar-thin max-h-[200px] min-w-0 flex-1 resize-none bg-transparent px-1.5 py-2 text-base text-ink placeholder:text-ink-3 focus:outline-none focus-visible:outline-none sm:text-[15px]"
           />
           {streaming ? (
             <button
               onClick={onStop}
-              className="grid size-9 shrink-0 place-items-center rounded-2xl bg-ink text-canvas transition hover:opacity-85"
+              className="grid size-10 shrink-0 place-items-center rounded-full bg-action text-on-action transition hover:bg-action-hover sm:size-9"
               aria-label="Stop answering"
               title="Stop"
             >
@@ -645,7 +708,7 @@ function Composer({
             <button
               onClick={submit}
               disabled={!text.trim()}
-              className="grid size-9 shrink-0 place-items-center rounded-2xl bg-brand text-on-brand transition hover:bg-brand-hover disabled:bg-surface-2 disabled:text-ink-3"
+              className="grid size-10 shrink-0 place-items-center rounded-full bg-action text-on-action transition hover:bg-action-hover disabled:bg-surface-2 disabled:text-ink-3 sm:size-9"
               aria-label="Send"
             >
               <ArrowUp className="size-4" />
@@ -669,7 +732,7 @@ function UploadTray({ items, onDismiss }: { items: ChatUpload[]; onDismiss: (key
         {items.map((u) => (
           <li
             key={u.key}
-            className="flex max-w-full animate-rise items-center gap-2 rounded-2xl border border-line bg-surface py-1.5 pr-1.5 pl-2.5 text-xs shadow-soft"
+            className="flex max-w-full animate-rise items-center gap-2 rounded-full border border-line bg-surface py-1.5 pr-1.5 pl-3 text-xs"
           >
             <FileText className="size-3.5 shrink-0 text-ink-3" aria-hidden />
             <span className="min-w-0 truncate font-medium text-ink" title={u.filename}>

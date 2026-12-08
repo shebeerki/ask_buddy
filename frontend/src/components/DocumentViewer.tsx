@@ -1,5 +1,5 @@
-import { Download, ExternalLink, Quote } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { ArrowLeft, Download, ExternalLink, Quote } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ApiError, fetchFile } from "../lib/api";
@@ -24,15 +24,19 @@ type Loaded = { url: string; pdf: boolean; text: string | null };
 
 /** Shows the stored file exactly as uploaded: PDFs in the browser's viewer, Markdown rendered
  * (with a source toggle), plain text as is. With `cited`, it opens at that passage: PDFs on its
- * page, text and Markdown with the passage highlighted. */
+ * page, text and Markdown with the passage highlighted.
+ *
+ * `variant="pane"` shows it beside the chat (spec 015 AC-2) instead of as a modal sheet. */
 export function DocumentViewer({
   doc,
   cited = null,
   onClose,
+  variant = "modal",
 }: {
   doc: ViewerDoc | null;
   cited?: CitedPassage | null;
   onClose: () => void;
+  variant?: "modal" | "pane";
 }) {
   const [file, setFile] = useState<Loaded | null>(null);
   const [error, setError] = useState<{ gone: boolean; message: string } | null>(null);
@@ -75,20 +79,13 @@ export function DocumentViewer({
   // The PDF viewer jumps to the cited page from the URL fragment.
   const pdfSrc = file?.pdf && cited?.page ? `${file.url}#page=${cited.page}` : file?.url;
 
-  return (
-    <Modal
-      open={doc !== null}
-      onClose={onClose}
-      size="xl"
-      title={doc?.filename ?? ""}
-      subtitle={
+  const subtitle: ReactNode =
         cited
           ? `Cited passage${cited.n ? ` [${cited.n}]` : ""}${cited.page ? ` · page ${cited.page}` : ""}`
           : doc?.title && doc.title !== doc.filename
             ? doc.title
-            : "As you uploaded it"
-      }
-      actions={
+            : "As you uploaded it";
+  const actions: ReactNode =
         file && doc ? (
           <div className="flex items-center gap-1">
             {isMarkdown && file.text !== null && (
@@ -119,9 +116,8 @@ export function DocumentViewer({
               <Download className="size-4" />
             </a>
           </div>
-        ) : null
-      }
-    >
+        ) : null;
+  const body = (
       <div className="flex h-full flex-col">
         {/* PDFs can't be highlighted from outside the browser's viewer, and a passage that isn't
             in the file any more (replaced since) can't either: show it above the document. */}
@@ -137,10 +133,10 @@ export function DocumentViewer({
             </div>
           ) : file.pdf ? (
             // key: a new page number reloads the viewer at that page.
-            <iframe key={pdfSrc} src={pdfSrc} title={doc?.filename} className="size-full rounded-b-3xl" />
+            <iframe key={pdfSrc} src={pdfSrc} title={doc?.filename} className={`size-full ${variant === "modal" ? "rounded-b-3xl" : ""}`} />
           ) : isMarkdown && !showSource ? (
             <div className="scrollbar-thin h-full overflow-y-auto px-6 py-5">
-              <article className="prose prose-sm max-w-none">
+              <article className="prose prose-sm prose-study max-w-none">
                 {/* react-markdown never renders raw HTML, so the file can't inject markup. */}
                 <Markdown remarkPlugins={[remarkGfm]}>{file.text}</Markdown>
               </article>
@@ -150,7 +146,74 @@ export function DocumentViewer({
           )}
         </div>
       </div>
+  );
+
+  if (variant === "pane") {
+    if (!doc) return null;
+    return (
+      <DocumentPaneFrame title={doc.filename} subtitle={subtitle} actions={actions} onClose={onClose}>
+        {body}
+      </DocumentPaneFrame>
+    );
+  }
+
+  return (
+    <Modal open={doc !== null} onClose={onClose} size="xl" title={doc?.filename ?? ""} subtitle={subtitle} actions={actions}>
+      {body}
     </Modal>
+  );
+}
+
+/** The document beside the chat. Esc closes it and focus goes back to what opened it (AC-9). */
+function DocumentPaneFrame({
+  title,
+  subtitle,
+  actions,
+  onClose,
+  children,
+}: {
+  title: string;
+  subtitle: ReactNode;
+  actions: ReactNode;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const back = useRef<HTMLButtonElement>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    back.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closeRef.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      opener?.focus();
+    };
+  }, []);
+
+  return (
+    <div className="flex h-full flex-col">
+      <div className="flex items-center gap-2 border-b border-line px-3 py-2.5">
+        <button
+          ref={back}
+          onClick={onClose}
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-surface-2 px-3 py-1.5 text-xs font-semibold text-ink transition hover:bg-line"
+        >
+          <ArrowLeft className="size-3.5" aria-hidden /> Back to answer
+        </button>
+        <div className="min-w-0 flex-1 px-1">
+          <h2 className="truncate text-sm font-semibold" title={title}>
+            {title}
+          </h2>
+          <div className="truncate text-xs text-ink-3">{subtitle}</div>
+        </div>
+        {actions}
+      </div>
+      <div className="min-h-0 flex-1">{children}</div>
+    </div>
   );
 }
 

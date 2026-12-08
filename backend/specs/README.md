@@ -49,6 +49,8 @@ ADRs, checking the ACs by hand and closing test gaps. Don't do this for new feat
 | 010–011 | Input and output guardrails | On branches `feat/input-guardrails`, `feat/output-guardrails` | 0016 | Review and merge |
 | 012 | [Responsive layout for phones, tablets and large screens](012-responsive-ui/spec.md) | In progress | — | Check on a real phone (iOS Safari, Android Chrome) |
 | 013 | [Upload documents from the chat](013-upload-from-chat/spec.md) | In progress | 0015 | Try with the real backend |
+| 014 | [Topics, with chats that search only the topic's documents](014-topics/spec.md) | Approved | 0017, 0018 | Accept ADR 0018 (T0), then T1 |
+| 015 | [Three-pane study workspace and visual refresh](015-study-workspace/spec.md) | In progress | — | T7 (topic parts) after 014 T8; T8 checks |
 
 ## Gaps against the constitution
 

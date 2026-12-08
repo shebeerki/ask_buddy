@@ -18,9 +18,11 @@ export function Spinner({ className = "size-4" }: { className?: string }) {
 
 type Variant = "primary" | "secondary" | "ghost" | "danger";
 
+// Pills (spec 015 AC-6): primary is the near-black / near-white action colour; the sage brand
+// colour is kept for links, focus rings and status.
 const variants: Record<Variant, string> = {
-  primary: "bg-brand text-on-brand shadow-soft hover:bg-brand-hover hover:shadow-lift active:translate-y-px",
-  secondary: "border border-line bg-surface text-ink shadow-soft hover:border-line-strong hover:bg-surface-2",
+  primary: "bg-action text-on-action hover:bg-action-hover active:translate-y-px",
+  secondary: "border border-line bg-surface text-ink hover:border-line-strong hover:bg-surface-2",
   ghost: "text-ink-2 hover:bg-surface-2 hover:text-ink",
   danger: "bg-danger text-white hover:opacity-90",
 };
@@ -37,7 +39,7 @@ export function Button({
     <button
       {...props}
       disabled={disabled || loading}
-      className={`inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition-all disabled:cursor-not-allowed disabled:opacity-50 ${variants[variant]} ${className}`}
+      className={`inline-flex items-center justify-center gap-2 rounded-full px-4 py-2.5 text-sm font-semibold transition-all disabled:cursor-not-allowed disabled:opacity-50 ${variants[variant]} ${className}`}
     >
       {loading && <Spinner />}
       {children}

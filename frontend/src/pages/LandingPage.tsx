@@ -155,6 +155,10 @@ function AuthCard({ initialError }: { initialError?: string }) {
   const [error, setError] = useState<string | null>(initialError ?? null);
   const [submitting, setSubmitting] = useState(false);
   const providers = useQuery({ queryKey: ["providers"], queryFn: () => api<Providers>("/api/v1/auth/providers") });
+  const google = providers.data?.google ?? false;
+  // With Google available, email is one click away (spec 015 AC-7); an error keeps it open.
+  const [emailOpen, setEmailOpen] = useState(Boolean(initialError));
+  const showForm = !google || emailOpen;
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -172,85 +176,95 @@ function AuthCard({ initialError }: { initialError?: string }) {
 
   const input =
     // text-base on phones: iOS Safari zooms in on inputs smaller than 16 px.
-    "w-full rounded-xl border border-line bg-canvas px-3.5 py-2.5 text-base text-ink placeholder:text-ink-3 sm:text-sm transition focus:border-brand focus:bg-surface focus:ring-4 focus:ring-brand/15 focus:outline-none";
+    "w-full rounded-2xl border border-line bg-canvas px-4 py-3 text-base text-ink placeholder:text-ink-3 sm:text-sm transition focus:border-brand focus:bg-surface focus:ring-4 focus:ring-brand/15 focus:outline-none";
 
   return (
-    <div className="rounded-3xl border border-line bg-surface p-7 shadow-lift sm:p-8">
-      <div className="mb-6 grid grid-cols-2 rounded-xl bg-surface-2 p-1 text-sm" role="tablist">
-        {(["login", "signup"] as const).map((m) => (
-          <button
-            key={m}
-            role="tab"
-            aria-selected={mode === m}
-            onClick={() => {
-              setMode(m);
-              setError(null);
-            }}
-            className={`rounded-lg py-2 font-semibold transition ${
-              mode === m ? "bg-surface text-ink shadow-soft" : "text-ink-2 hover:text-ink"
-            }`}
-          >
-            {m === "login" ? "Sign in" : "Create account"}
-          </button>
-        ))}
-      </div>
-
-      <h2 className="font-display text-2xl font-semibold">{mode === "login" ? "Welcome back 👋" : "Start learning for free"}</h2>
-      <p className="mt-1 text-sm text-ink-2">
-        {mode === "login" ? "Sign in to continue to your study sessions." : "It takes less than a minute."}
+    <div className="rounded-[2rem] border border-line bg-surface p-7 shadow-lift sm:p-9">
+      <h2 className="text-center font-display text-3xl font-semibold tracking-tight">
+        {mode === "login" ? "Sign in" : "Create your account"}
+      </h2>
+      <p className="mt-2 text-center text-sm text-ink-2">
+        {mode === "login" ? "Pick up where you left off." : "Free to start. It takes less than a minute."}
       </p>
 
-      {providers.data?.google && (
-        <>
-          <a
-            href={`${API_URL}/api/v1/auth/google/login`}
-            className="mt-6 flex w-full items-center justify-center gap-3 rounded-xl border border-line bg-surface px-4 py-2.5 text-sm font-semibold text-ink shadow-soft transition hover:border-line-strong hover:bg-surface-2"
-          >
-            <GoogleIcon /> Continue with Google
-          </a>
-          <div className="my-6 flex items-center gap-3 text-xs text-ink-3">
-            <div className="h-px flex-1 bg-line" /> or with email <div className="h-px flex-1 bg-line" />
-          </div>
-        </>
+      {google && (
+        <a
+          href={`${API_URL}/api/v1/auth/google/login`}
+          className="mt-7 flex w-full items-center justify-center gap-3 rounded-full bg-surface-2 px-4 py-3.5 text-[15px] font-semibold text-ink transition hover:bg-line"
+        >
+          <GoogleIcon /> Continue with Google
+        </a>
       )}
 
-      <form onSubmit={onSubmit} className={`space-y-4 ${providers.data?.google ? "" : "mt-6"}`}>
-        {mode === "signup" && (
+      {google && !emailOpen && (
+        <button
+          type="button"
+          onClick={() => setEmailOpen(true)}
+          className="mx-auto mt-5 block text-sm font-semibold text-ink underline decoration-line-strong underline-offset-4 hover:decoration-ink"
+        >
+          Use email instead
+        </button>
+      )}
+
+      {showForm && (
+        <form onSubmit={onSubmit} className={`space-y-4 ${google ? "mt-6 border-t border-line pt-6" : "mt-7"}`}>
+          {mode === "signup" && (
+            <label className="block">
+              <span className="mb-1.5 block text-sm font-medium text-ink-2">Full name</span>
+              <input className={input} value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="Ada Lovelace" autoComplete="name" />
+            </label>
+          )}
           <label className="block">
-            <span className="mb-1.5 block text-sm font-medium text-ink-2">Full name</span>
-            <input className={input} value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="Ada Lovelace" autoComplete="name" />
+            <span className="mb-1.5 block text-sm font-medium text-ink-2">Email</span>
+            <input
+              className={input}
+              type="email"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="you@example.com"
+              autoComplete="email"
+              autoFocus={google}
+            />
           </label>
-        )}
-        <label className="block">
-          <span className="mb-1.5 block text-sm font-medium text-ink-2">Email</span>
-          <input
-            className={input}
-            type="email"
-            required
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            placeholder="you@example.com"
-            autoComplete="email"
-          />
-        </label>
-        <label className="block">
-          <span className="mb-1.5 block text-sm font-medium text-ink-2">Password</span>
-          <input
-            className={input}
-            type="password"
-            required
-            minLength={mode === "signup" ? 8 : 1}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder={mode === "signup" ? "At least 8 characters" : "••••••••"}
-            autoComplete={mode === "login" ? "current-password" : "new-password"}
-          />
-        </label>
-        {error && <Alert>{error}</Alert>}
-        <Button type="submit" loading={submitting} className="w-full py-3">
-          {mode === "login" ? "Sign in" : "Create account"}
-        </Button>
-      </form>
+          <label className="block">
+            <span className="mb-1.5 block text-sm font-medium text-ink-2">Password</span>
+            <input
+              className={input}
+              type="password"
+              required
+              minLength={mode === "signup" ? 8 : 1}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder={mode === "signup" ? "At least 8 characters" : "••••••••"}
+              autoComplete={mode === "login" ? "current-password" : "new-password"}
+            />
+          </label>
+          {error && <Alert>{error}</Alert>}
+          <Button type="submit" loading={submitting} className="w-full py-3.5 text-[15px]">
+            {mode === "login" ? "Sign in" : "Create account"}
+          </Button>
+        </form>
+      )}
+      {!showForm && error && (
+        <div className="mt-5">
+          <Alert>{error}</Alert>
+        </div>
+      )}
+
+      <p className="mt-6 text-center text-sm text-ink-2">
+        {mode === "login" ? "New here? " : "Already have an account? "}
+        <button
+          type="button"
+          onClick={() => {
+            setMode(mode === "login" ? "signup" : "login");
+            setError(null);
+          }}
+          className="font-semibold text-brand-ink hover:underline"
+        >
+          {mode === "login" ? "Create an account" : "Sign in"}
+        </button>
+      </p>
     </div>
   );
 }

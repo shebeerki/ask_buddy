@@ -31,3 +31,6 @@ commands.txt
 *.tfstate.*
 *.tfvars
 !*.tfvars.example
+
+# Playwright MCP screenshots and logs
+.playwright-mcp/

@@ -1,17 +1,23 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BarChart3, FileText, LogOut, Menu, MessageSquare, Plus, Trash2, X } from "lucide-react";
-import { useState } from "react";
-import { Link, Navigate, NavLink, Outlet, useMatch, useNavigate } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { BarChart3, ChevronLeft, LibraryBig, LogOut, Menu, Monitor, Moon, Plus, Sun } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Link, Navigate, Outlet, useMatch, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth/AuthProvider";
+import { SourcesPane } from "../components/SourcesPane";
 import { Avatar, Logo, Spinner } from "../components/ui";
 import { api } from "../lib/api";
-import { totalInput, type ChatSessionList, type UsageTotal } from "../lib/types";
+import { usePersistentFlag } from "../lib/panes";
+import { useTheme, type Theme } from "../lib/theme";
+import { totalInput, type UsageTotal } from "../lib/types";
 
-export const SESSIONS_KEY = ["chat-sessions"] as const;
+export { SESSIONS_KEY } from "../lib/queryKeys";
 
+/** The signed-in workspace (spec 015): a top bar, the sources pane on the left (a drawer below
+ * 1024 px, collapsible to a rail above), and the page — chat or library — in the middle. */
 export default function AppLayout() {
   const { user, loading } = useAuth();
-  const [open, setOpen] = useState(false); // sidebar on small screens
+  const [drawer, setDrawer] = useState(false); // left pane on small screens
+  const [collapsed, setCollapsed] = usePersistentFlag("pane.sources.collapsed");
 
   if (loading) {
     return (
@@ -23,168 +29,177 @@ export default function AppLayout() {
   if (!user) return <Navigate to="/" replace />;
 
   return (
-    <div className="flex h-full">
-      {open && <div className="fixed inset-0 z-30 bg-ink/30 backdrop-blur-sm lg:hidden" onClick={() => setOpen(false)} />}
-      <aside
-        className={`fixed inset-y-0 left-0 z-40 flex w-[min(18rem,85vw)] flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] lg:w-72 lg:pt-0 lg:pb-0 border-r border-line bg-surface-2/60 backdrop-blur transition-transform max-lg:bg-surface lg:static lg:translate-x-0 ${
-          open ? "translate-x-0" : "-translate-x-full"
-        }`}
-      >
-        <Sidebar onNavigate={() => setOpen(false)} />
-      </aside>
-      <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex items-center gap-3 border-b border-line bg-surface px-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 sm:px-4 lg:hidden">
-          <button onClick={() => setOpen(true)} className="grid size-10 place-items-center rounded-xl text-ink-2 hover:bg-surface-2" aria-label="Open menu">
-            <Menu className="size-5" />
-          </button>
-          <Logo />
-          <Link
-            to="/chat"
-            className="ml-auto grid size-10 place-items-center rounded-xl bg-brand text-on-brand shadow-soft hover:bg-brand-hover"
-            aria-label="New question"
-            title="New question"
-          >
-            <Plus className="size-5" />
-          </Link>
-        </div>
-        <Outlet />
+    <div className="flex h-full flex-col">
+      <TopBar onMenu={() => setDrawer(true)} />
+      <div className="flex min-h-0 flex-1">
+        {drawer && (
+          <div className="fixed inset-0 z-30 bg-ink/30 backdrop-blur-sm lg:hidden" onClick={() => setDrawer(false)} />
+        )}
+        <aside
+          aria-label="Sources and history"
+          className={`fixed inset-y-0 left-0 z-40 flex w-[min(20rem,88vw)] flex-col border-r border-line bg-surface pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] transition-[transform,width] max-lg:shadow-lift lg:static lg:z-auto lg:translate-x-0 lg:bg-canvas lg:pt-0 lg:pb-0 ${
+            drawer ? "translate-x-0" : "-translate-x-full"
+          } ${collapsed ? "lg:w-14" : "lg:w-80 2xl:w-88"}`}
+        >
+          <SourcesPane
+            collapsed={collapsed}
+            onCollapse={setCollapsed}
+            onNavigate={() => setDrawer(false)}
+            onCloseDrawer={() => setDrawer(false)}
+          />
+        </aside>
+        <main className="flex min-w-0 flex-1 flex-col bg-surface lg:my-2 lg:mr-2 lg:rounded-3xl lg:border lg:border-line">
+          <Outlet />
+        </main>
       </div>
     </div>
   );
 }
 
-function Sidebar({ onNavigate }: { onNavigate: () => void }) {
-  const { user, logout } = useAuth();
+function TopBar({ onMenu }: { onMenu: () => void }) {
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
-  const activeId = useMatch("/chat/:sessionId")?.params.sessionId;
-  const [confirming, setConfirming] = useState<string | null>(null);
+  const inLibrary = useMatch("/documents") !== null;
+  return (
+    <header className="flex items-center gap-2 border-b border-line bg-canvas px-3 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2 sm:px-4 lg:border-b-0">
+      <button
+        onClick={onMenu}
+        className="grid size-10 place-items-center rounded-full text-ink-2 hover:bg-surface-2 lg:hidden"
+        aria-label="Open sources and history"
+      >
+        <Menu className="size-5" />
+      </button>
+      <Link to="/chat" aria-label="AskBuddy home" className="rounded-xl">
+        <Logo />
+      </Link>
+      <nav aria-label="Breadcrumb" className="ml-1 hidden items-center gap-2 text-sm sm:flex">
+        <span className="text-line-strong" aria-hidden>
+          /
+        </span>
+        <span className="font-semibold text-ink">{inLibrary ? "Library" : "Study"}</span>
+      </nav>
+      <div className="ml-auto flex items-center gap-2">
+        {inLibrary ? (
+          <Link
+            to="/chat"
+            className="hidden items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 py-2 text-sm font-semibold text-ink hover:bg-surface-2 sm:inline-flex"
+          >
+            <ChevronLeft className="size-4" aria-hidden /> Back to study
+          </Link>
+        ) : (
+          <Link
+            to="/documents"
+            className="hidden items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 py-2 text-sm font-semibold text-ink hover:bg-surface-2 sm:inline-flex"
+          >
+            <LibraryBig className="size-4" aria-hidden /> Library
+          </Link>
+        )}
+        <button
+          onClick={() => navigate("/chat")}
+          className="inline-flex items-center gap-1.5 rounded-full bg-action px-3 py-2 text-sm font-semibold text-on-action transition hover:bg-action-hover sm:px-4"
+          aria-label="New question"
+        >
+          <Plus className="size-4" aria-hidden />
+          <span className="hidden sm:inline">New question</span>
+        </button>
+        <AvatarMenu />
+      </div>
+    </header>
+  );
+}
+
+const THEMES: { value: Theme; label: string; icon: typeof Sun }[] = [
+  { value: "system", label: "System", icon: Monitor },
+  { value: "light", label: "Light", icon: Sun },
+  { value: "dark", label: "Dark", icon: Moon },
+];
+
+/** Name, email, usage, theme, library and sign out (spec 015 AC-6). */
+function AvatarMenu() {
+  const { user, logout } = useAuth();
+  const [open, setOpen] = useState(false);
   const [showUsage, setShowUsage] = useState(false);
+  const [theme, setTheme] = useTheme();
+  const root = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
 
-  const sessions = useQuery({
-    queryKey: SESSIONS_KEY,
-    queryFn: () => api<ChatSessionList>("/api/v1/chat/sessions?limit=100"),
-  });
+  useEffect(() => {
+    if (!open) return;
+    const onPointer = (e: PointerEvent) => {
+      if (!root.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setOpen(false);
+        button.current?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
 
-  const remove = useMutation({
-    mutationFn: (id: string) => api<void>(`/api/v1/chat/sessions/${id}`, { method: "DELETE" }),
-    onSuccess: (_, id) => {
-      queryClient.setQueryData<ChatSessionList>(SESSIONS_KEY, (old) =>
-        old ? { items: old.items.filter((s) => s.id !== id), total: old.total - 1 } : old,
-      );
-      queryClient.removeQueries({ queryKey: ["chat-session", id] });
-      if (id === activeId) navigate("/chat");
-    },
-    onSettled: () => setConfirming(null),
-  });
-
-  const navClass = ({ isActive }: { isActive: boolean }) =>
-    `flex items-center gap-3 rounded-xl px-3 py-2 text-sm transition ${
-      isActive ? "bg-brand-soft font-semibold text-brand-ink" : "text-ink-2 hover:bg-surface hover:text-ink"
-    }`;
+  const name = user?.full_name || user?.email || "";
+  const item = "flex w-full items-center gap-3 rounded-xl px-3 py-2 text-sm text-ink hover:bg-surface-2";
 
   return (
-    <>
-      <div className="flex items-center justify-between px-4 pt-4 pb-3">
-        <Logo />
-        <button onClick={onNavigate} className="rounded-lg p-1.5 text-ink-3 hover:bg-surface lg:hidden" aria-label="Close menu">
-          <X className="size-4" />
-        </button>
-      </div>
-
-      <div className="px-3">
-        <button
-          onClick={() => {
-            navigate("/chat");
-            onNavigate();
-          }}
-          className="flex w-full items-center justify-center gap-2 rounded-xl bg-brand px-3 py-2.5 text-sm font-semibold text-on-brand shadow-soft transition hover:bg-brand-hover hover:shadow-lift"
+    <div ref={root} className="relative">
+      <button
+        ref={button}
+        onClick={() => setOpen((v) => !v)}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label="Account menu"
+        className="rounded-full ring-offset-2 ring-offset-canvas transition hover:ring-2 hover:ring-line-strong"
+      >
+        <Avatar name={name} url={user?.avatar_url ?? null} />
+      </button>
+      {open && (
+        <div
+          role="menu"
+          className="absolute top-full right-0 z-50 mt-2 w-[min(19rem,calc(100vw-1.5rem))] animate-rise rounded-2xl border border-line bg-surface p-1.5 shadow-lift"
         >
-          <Plus className="size-4" /> New question
-        </button>
-        <nav className="mt-3 space-y-0.5">
-          <NavLink to="/chat" end onClick={onNavigate} className={navClass}>
-            <MessageSquare className="size-4" /> Study
-          </NavLink>
-          <NavLink to="/documents" onClick={onNavigate} className={navClass}>
-            <FileText className="size-4" /> Library
-          </NavLink>
-        </nav>
-      </div>
-
-      <div className="mt-5 px-5 text-xs font-semibold tracking-wide text-ink-3 uppercase">Recent sessions</div>
-      <div className="scrollbar-thin mt-2 flex-1 overflow-y-auto px-3 pb-3">
-        {sessions.isLoading && (
-          <div className="space-y-2 px-2 pt-1">
-            {[0, 1, 2].map((i) => (
-              <div key={i} className="h-7 animate-pulse rounded-lg bg-line" />
-            ))}
+          <div className="border-b border-line px-3 pt-2 pb-3">
+            <div className="truncate text-sm font-semibold">{user?.full_name || user?.email}</div>
+            {user?.full_name && <div className="truncate text-xs text-ink-3">{user.email}</div>}
           </div>
-        )}
-        {sessions.data?.items.length === 0 && (
-          <p className="px-3 py-2 text-sm text-ink-3">Your study sessions will appear here.</p>
-        )}
-        <ul className="space-y-0.5">
-          {sessions.data?.items.map((s) => (
-            <li key={s.id} className="group relative">
-              <NavLink
-                to={`/chat/${s.id}`}
-                onClick={onNavigate}
-                title={s.title}
-                className={({ isActive }) =>
-                  `block truncate rounded-xl py-2 pr-9 pl-3 text-sm transition ${
-                    isActive ? "bg-surface font-medium text-ink shadow-soft" : "text-ink-2 hover:bg-surface hover:text-ink"
-                  }`
-                }
-              >
-                {s.title}
-              </NavLink>
-              {confirming === s.id ? (
-                <div className="absolute inset-y-0 right-1 flex items-center gap-1 rounded-lg bg-surface pl-2 shadow-soft">
-                  <button
-                    onClick={() => remove.mutate(s.id)}
-                    className="rounded-md px-2 py-1 text-xs font-semibold text-danger-ink hover:bg-danger-soft"
-                  >
-                    {remove.isPending ? <Spinner className="size-3" /> : "Delete"}
-                  </button>
-                  <button onClick={() => setConfirming(null)} className="rounded-md px-2 py-1 text-xs text-ink-2 hover:bg-surface-2">
-                    Cancel
-                  </button>
-                </div>
-              ) : (
+          <div className="py-1">
+            <button role="menuitem" className={item} onClick={() => setShowUsage((v) => !v)} aria-expanded={showUsage}>
+              <BarChart3 className="size-4 text-ink-3" aria-hidden /> Token usage
+            </button>
+            {showUsage && <UsagePanel />}
+            <Link role="menuitem" to="/documents" className={item} onClick={() => setOpen(false)}>
+              <LibraryBig className="size-4 text-ink-3" aria-hidden /> Library
+            </Link>
+          </div>
+          <div className="border-t border-line px-3 py-2.5">
+            <div className="mb-1.5 text-xs font-semibold text-ink-3">Theme</div>
+            <div className="grid grid-cols-3 gap-1 rounded-full bg-surface-2 p-1" role="radiogroup" aria-label="Theme">
+              {THEMES.map(({ value, label, icon: Icon }) => (
                 <button
-                  onClick={() => setConfirming(s.id)}
-                  className="absolute top-1/2 right-1 -translate-y-1/2 rounded-lg p-2 text-ink-3 transition hover:bg-danger-soft hover:text-danger-ink focus:opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100"
-                  aria-label={`Delete chat “${s.title}”`}
+                  key={value}
+                  role="radio"
+                  aria-checked={theme === value}
+                  onClick={() => setTheme(value)}
+                  className={`inline-flex items-center justify-center gap-1 rounded-full py-1.5 text-xs font-semibold transition ${
+                    theme === value ? "bg-surface text-ink shadow-soft" : "text-ink-2 hover:text-ink"
+                  }`}
                 >
-                  <Trash2 className="size-3.5" />
+                  <Icon className="size-3.5" aria-hidden /> {label}
                 </button>
-              )}
-            </li>
-          ))}
-        </ul>
-      </div>
-
-      {showUsage && <UsagePanel onClose={() => setShowUsage(false)} />}
-      <div className="flex items-center gap-3 border-t border-line p-3">
-        <Avatar name={user?.full_name || user?.email || ""} url={user?.avatar_url ?? null} />
-        <div className="min-w-0 flex-1">
-          <div className="truncate text-sm font-medium">{user?.full_name || user?.email}</div>
-          {user?.full_name && <div className="truncate text-xs text-ink-3">{user.email}</div>}
+              ))}
+            </div>
+          </div>
+          <div className="border-t border-line pt-1">
+            <button role="menuitem" className={item} onClick={logout}>
+              <LogOut className="size-4 text-ink-3" aria-hidden /> Sign out
+            </button>
+          </div>
         </div>
-        <button
-          onClick={() => setShowUsage((v) => !v)}
-          className="rounded-lg p-2 text-ink-3 hover:bg-surface hover:text-ink"
-          aria-label="Token usage"
-          title="Token usage"
-        >
-          <BarChart3 className="size-4" />
-        </button>
-        <button onClick={logout} className="rounded-lg p-2 text-ink-3 hover:bg-surface hover:text-ink" aria-label="Sign out" title="Sign out">
-          <LogOut className="size-4" />
-        </button>
-      </div>
-    </>
+      )}
+    </div>
   );
 }
 
@@ -214,17 +229,11 @@ function CacheLine({ usage }: { usage: UsageTotal }) {
   );
 }
 
-function UsagePanel({ onClose }: { onClose: () => void }) {
+function UsagePanel() {
   const usage = useQuery({ queryKey: ["usage"], queryFn: () => api<UsageTotal[]>("/api/v1/usage") });
   const fmt = (n: number) => n.toLocaleString();
   return (
-    <div className="mx-3 mb-2 animate-rise rounded-2xl border border-line bg-surface p-3 text-xs shadow-lift">
-      <div className="mb-2 flex items-center justify-between">
-        <span className="font-semibold text-ink">Token usage</span>
-        <button onClick={onClose} className="text-ink-3 hover:text-ink" aria-label="Close usage">
-          <X className="size-3.5" />
-        </button>
-      </div>
+    <div className="mx-1 my-1 rounded-xl border border-line bg-canvas p-3 text-xs">
       {usage.isLoading && <Spinner className="size-3.5 text-ink-3" />}
       {usage.data?.length === 0 && <p className="text-ink-3">No usage yet.</p>}
       <ul className="space-y-2">
@@ -244,3 +253,4 @@ function UsagePanel({ onClose }: { onClose: () => void }) {
     </div>
   );
 }
+

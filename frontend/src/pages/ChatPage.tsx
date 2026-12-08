@@ -26,7 +26,7 @@ import {
   type DragEvent,
   type KeyboardEvent,
 } from "react";
-import Markdown from "react-markdown";
+import Markdown, { type Components } from "react-markdown";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useAuth } from "../auth/AuthProvider";
 import remarkGfm from "remark-gfm";
@@ -36,6 +36,7 @@ import { Alert, Spinner } from "../components/ui";
 import { ApiError, api } from "../lib/api";
 import { useMediaQuery, WIDE } from "../lib/panes";
 import { SESSIONS_KEY } from "../lib/queryKeys";
+import { splitAnswer } from "../lib/answerBlocks";
 import { streamChat } from "../lib/sse";
 import { useChatUploads, type ChatUpload } from "../lib/useChatUploads";
 import { ALLOWED, MAX_MB } from "../lib/uploads";
@@ -474,6 +475,35 @@ function AssistantMessage({
   const [highlight, setHighlight] = useState<number | null>(null);
   const waiting = message.streaming && !message.content;
 
+  const components: Components = {
+    // Wide tables scroll inside the answer instead of widening the page.
+    table: ({ children }) => (
+      <div className="-mx-1 overflow-x-auto px-1">
+        <table>{children}</table>
+      </div>
+    ),
+    a: ({ href, children }) => {
+      const n = href?.startsWith("#cite-") ? Number(href.slice(6)) : null;
+      if (n !== null && message.sources.some((s) => s.n === n)) {
+        return (
+          <button
+            type="button"
+            onClick={() => setHighlight(n)}
+            className="mx-0.5 inline-flex h-5 min-w-5 -translate-y-0.5 items-center justify-center rounded-md bg-brand-soft px-1.5 align-middle text-[11px] font-bold text-brand-ink no-underline ring-1 ring-brand/20 transition hover:bg-brand hover:text-on-brand"
+            title={message.sources.find((s) => s.n === n)?.filename}
+          >
+            {n}
+          </button>
+        );
+      }
+      return (
+        <a href={href} target="_blank" rel="noreferrer noopener">
+          {children}
+        </a>
+      );
+    },
+  };
+
   return (
     <div className="flex animate-rise gap-3.5">
       <div className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-full bg-brand-soft text-brand-ink">
@@ -492,39 +522,27 @@ function AssistantMessage({
         )}
         {message.content && (
           <div className="prose prose-study max-w-none text-[15px] leading-7 prose-headings:font-display prose-headings:font-semibold prose-code:rounded prose-code:bg-surface-2 prose-code:px-1 prose-code:py-0.5 prose-code:font-medium prose-code:before:content-none prose-code:after:content-none prose-pre:ring-1 prose-pre:ring-line break-words prose-pre:overflow-x-auto prose-pre:bg-surface-2 prose-pre:text-ink [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_pre_code]:font-normal [&_pre_code]:text-inherit">
-            <Markdown
-              remarkPlugins={[remarkGfm]}
-              components={{
-                // Wide tables scroll inside the answer instead of widening the page.
-                table: ({ children }) => (
-                  <div className="-mx-1 overflow-x-auto px-1">
-                    <table>{children}</table>
+            {splitAnswer(linkCitations(message.content)).map((block, i) =>
+              block.kind === "markdown" ? (
+                <Markdown key={i} remarkPlugins={[remarkGfm]} components={components}>
+                  {block.text}
+                </Markdown>
+              ) : (
+                // A hidden quiz answer (lib/answerBlocks.ts): a real <details>, contents as Markdown.
+                <details key={i} className="not-prose my-3 rounded-2xl border border-line bg-canvas px-4 py-2.5 open:pb-1">
+                  <summary className="cursor-pointer text-sm font-semibold text-brand-ink select-none">
+                    <Markdown remarkPlugins={[remarkGfm]} components={{ ...components, p: ({ children }) => <>{children}</> }}>
+                      {block.summary}
+                    </Markdown>
+                  </summary>
+                  <div className="prose prose-study max-w-none pt-1 text-[15px] leading-7">
+                    <Markdown remarkPlugins={[remarkGfm]} components={components}>
+                      {block.body}
+                    </Markdown>
                   </div>
-                ),
-                a: ({ href, children }) => {
-                  const n = href?.startsWith("#cite-") ? Number(href.slice(6)) : null;
-                  if (n !== null && message.sources.some((s) => s.n === n)) {
-                    return (
-                      <button
-                        type="button"
-                        onClick={() => setHighlight(n)}
-                        className="mx-0.5 inline-flex h-5 min-w-5 -translate-y-0.5 items-center justify-center rounded-md bg-brand-soft px-1.5 align-middle text-[11px] font-bold text-brand-ink no-underline ring-1 ring-brand/20 transition hover:bg-brand hover:text-on-brand"
-                        title={message.sources.find((s) => s.n === n)?.filename}
-                      >
-                        {n}
-                      </button>
-                    );
-                  }
-                  return (
-                    <a href={href} target="_blank" rel="noreferrer noopener">
-                      {children}
-                    </a>
-                  );
-                },
-              }}
-            >
-              {linkCitations(message.content)}
-            </Markdown>
+                </details>
+              ),
+            )}
             {message.streaming && <span className="ml-0.5 inline-block h-4 w-2 animate-blink rounded-sm bg-brand align-middle" />}
           </div>
         )}

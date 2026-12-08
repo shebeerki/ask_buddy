@@ -3,7 +3,7 @@
 // cached ["documents", …] query, including the one used here.
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, api, uploadWithProgress } from "./api";
 import type { DocumentItem, DocumentList, DocumentStatus } from "./types";
 import { checkFile } from "./uploads";
@@ -19,6 +19,9 @@ export interface ChatUpload {
 }
 
 let counter = 0;
+
+/** How long a finished upload ("Ready") stays in the tray before it clears itself. */
+export const READY_DISMISS_MS = 3000;
 
 export function useChatUploads() {
   const queryClient = useQueryClient();
@@ -80,5 +83,32 @@ export function useChatUploads() {
     [uploads, recent.data],
   );
 
-  return { items, upload, dismiss, anyReady: items.some((u) => u.status === "indexed") };
+  // Finished uploads clear themselves after a moment; failures stay until dismissed, so the
+  // reason can be read. One timer per upload, started when it first shows Ready.
+  const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  // Sticky: "Ask again" after a no-documents reply stays offered once a file is ready,
+  // even after its tray entry has cleared.
+  const [anyReady, setAnyReady] = useState(false);
+  useEffect(() => {
+    for (const u of items) {
+      if (u.status !== "indexed" || u.error || timers.current.has(u.key)) continue;
+      setAnyReady(true);
+      timers.current.set(
+        u.key,
+        setTimeout(() => {
+          timers.current.delete(u.key);
+          dismiss(u.key);
+        }, READY_DISMISS_MS),
+      );
+    }
+  }, [items, dismiss]);
+  useEffect(() => {
+    const pending = timers.current;
+    return () => {
+      for (const t of pending.values()) clearTimeout(t);
+      pending.clear();
+    };
+  }, []);
+
+  return { items, upload, dismiss, anyReady };
 }

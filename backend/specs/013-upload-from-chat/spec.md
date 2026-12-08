@@ -20,7 +20,8 @@ it where they are.
   file picker in place (and still links to the Library).
 - **AC-3** An upload tray above the composer shows each file uploaded from the chat: progress
   while uploading, then live status (processing, Ready, failed with reason) from the
-  notifications WebSocket; entries can be dismissed.
+  notifications WebSocket; entries can be dismissed. A file that reaches Ready clears itself
+  after 3 seconds; a failed one stays until dismissed (added 2026-12-08).
 - **AC-4** A fixed reply (spec 003 AC-8a) carries why there was no answer
   (`reason`: `no_documents`, `processing`, `nothing_found`). Under it the UI offers "Upload a
   file", and "Ask again" (re-sending the question) once a document is ready to search.

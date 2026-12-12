@@ -25,7 +25,7 @@ const FEATURES = [
     icon: BookOpenCheck,
     tone: "bg-lavender-soft text-lavender-ink",
     title: "Every answer cited",
-    text: "Each answer points to the passages it used, so you can check it against your notes.",
+    text: "Each answer points to the passages it used, so you can check it against the material.",
   },
   {
     icon: History,
@@ -66,20 +66,20 @@ export default function LandingPage() {
       <main className="relative mx-auto grid max-w-6xl items-start gap-10 px-5 pt-2 pb-[max(4rem,env(safe-area-inset-bottom))] sm:gap-14 sm:px-6 sm:pt-4 lg:grid-cols-[1.15fr_1fr] lg:pt-14 2xl:max-w-7xl">
         <section className="animate-rise">
           <span className="inline-flex items-center gap-2 rounded-full bg-brand-soft px-3 py-1 text-xs font-semibold text-brand-ink">
-            <span className="size-1.5 rounded-full bg-brand" /> Your notes, your personal tutor
+            <span className="size-1.5 rounded-full bg-brand" /> Your class, your personal tutor
           </span>
           <h1 className="mt-5 font-display text-4xl leading-[1.1] font-semibold tracking-tight text-balance sm:text-5xl lg:text-6xl">
             Study smarter with answers from{" "}
             <span className="relative whitespace-nowrap text-brand">
-              your own notes
+              your class notes
               <svg viewBox="0 0 200 12" className="absolute -bottom-2 left-0 h-3 w-full text-peach" aria-hidden preserveAspectRatio="none">
                 <path d="M2 9c40-6 120-9 196-3" fill="none" stroke="currentColor" strokeWidth="4" strokeLinecap="round" />
               </svg>
             </span>
           </h1>
           <p className="mt-6 max-w-xl text-lg text-pretty text-ink-2">
-            Upload lecture notes, textbook chapters and papers. Ask questions in plain language and get clear answers
-            with citations, so you always know where they came from.
+            Teachers share chapters and notes with their class. Students ask questions in plain language and get clear
+            answers with citations, so they always know where they came from.
           </p>
 
           <PreviewCard />

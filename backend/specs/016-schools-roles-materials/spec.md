@@ -18,8 +18,8 @@ schools or classes, no way to share documents, and no check on what is uploaded.
 | Role | How the account is made | Who activates it | Can |
 | --- | --- | --- | --- |
 | Website admin | Added by hand in the database (CLI helper) | — | Manage schools and their classes, approve teachers, assign teachers to classes, review held resources, upload materials to any class |
-| Teacher | Signs up, picks a school and one or more classes | An admin | Approve students of their classes, upload materials to their classes, study like a student |
-| Student | Signs up, picks a school and exactly one class | A teacher of that class (or an admin) | Study: chat over their class's materials and their own uploads |
+| Teacher | Signs up, picks a school and one or more classes | An admin | Approve students of their classes, upload materials to their classes, try out questions on them ("Teacher test mode") |
+| Student | Signs up, picks a school and exactly one class | A teacher of that class (or an admin) | Study: chat over their class's materials. Cannot upload (changed 2026-12-12) |
 
 ## User stories
 - **US-1** As a student or teacher, I want to sign up by choosing my school and class from lists, so
@@ -32,8 +32,8 @@ schools or classes, no way to share documents, and no check on what is uploaded.
   UAE grade list (Pre-KG to Grade 13), so that people can sign up to them.
 - **US-5** As a teacher or admin, I want to upload a whole set of files (PDF, Word, Markdown, text;
   for example one file per chapter) to a class in one go, and track how each file is doing.
-- **US-6** As a student, I want my questions answered from my class's materials as well as my own
-  notes, with citations as today.
+- **US-6** As a student, I want my questions answered from my class's materials, with citations
+  as today.
 - **US-7** As an admin, I want unsuitable uploads held back automatically and brought to me, so that
   I decide before anyone can study from them.
 - **US-8** As an admin, I want to list every resource and filter by status, uploader, school, class
@@ -86,8 +86,8 @@ schools or classes, no way to share documents, and no check on what is uploaded.
 - **AC-15** (US-6) A class's ready materials are searched for its approved students and its
   teachers, together with each person's own uploads, and for nobody else. The filter is in both the
   BM25 and the vector SQL (constitution rule 4).
-- **AC-16** (US-5) A student cannot upload to a class (403). Students keep uploading their own
-  documents as today. Only the uploader, a teacher of the class or an admin can delete a class
+- **AC-16** (US-5) A student cannot upload to a class (403), nor upload or replace files of their
+  own (AC-28). Only the uploader, a teacher of the class or an admin can delete a class
   material.
 - **AC-17** (US-5) Word files (`.docx`) are accepted everywhere files are accepted; Word heading
   styles become sections, as Markdown headings do.
@@ -121,6 +121,18 @@ schools or classes, no way to share documents, and no check on what is uploaded.
   class endpoints answer 404 for a class the teacher doesn't teach.
 - **AC-27** Admins list users filtered by role, status and school, paged.
 
+### Teachers upload, students ask (owner's change, 2026-12-12)
+- **AC-28** Only teachers and admins upload. For a student, `POST /documents` and
+  `PUT /documents/{id}/file` answer 403 and the app shows no upload control anywhere. Files a student
+  uploaded before this change stay: they can still search, open and delete them.
+- **AC-29** In the app every upload goes to a class, so that it reaches the class's students once
+  it is ready. The chat and the Library link teachers to the class upload form; their own upload
+  boxes (spec 013) are gone. (`POST /documents`, a private upload, remains in the API for teachers.)
+- **AC-30** A teacher or admin asks questions in chat as before, under a "Teacher test mode" (or
+  "Admin test mode") heading that says what is searched and that students can't see the chat.
+- **AC-31** With nothing ready to search, a student is told their teacher hasn't shared materials
+  yet, and a teacher is pointed to the class upload form. No reply tells a student to upload.
+
 ## Scope
 In scope: everything above; the frontend for sign-up, waiting page, admin pages (schools, approvals,
 users, resources), teacher pages (classes, student approvals, materials and batches), class
@@ -146,7 +158,8 @@ Out of scope (not built in this spec):
 
 ## Open questions (answered with these defaults on 2026-12-11)
 - [x] Can pending users sign in? **Yes**, to a waiting page only.
-- [x] Does review apply to student uploads too? **Yes**, to every upload.
+- [x] Does review apply to student uploads too? **Yes**, to every upload (students no longer upload,
+  AC-28).
 - [x] What happens when the review service is down? **Fail closed**: held for an admin.
 - [x] Which grades? **Pre-KG, KG 1, KG 2, Grade 1–13.**
 - [x] Who approves students of a class with no teacher? **Admins.**

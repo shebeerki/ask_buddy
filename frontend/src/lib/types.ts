@@ -162,6 +162,13 @@ export interface DocumentList {
   total: number;
 }
 
+/** Ready documents a question searches (`GET /documents/searchable`). */
+export interface Searchable {
+  own: number;
+  class_materials: number;
+  total: number;
+}
+
 export interface ChatSession {
   id: string;
   title: string;

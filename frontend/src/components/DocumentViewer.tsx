@@ -90,7 +90,7 @@ export function DocumentViewer({
           ? `Cited passage${cited.n ? ` [${cited.n}]` : ""}${cited.page ? ` · page ${cited.page}` : ""}`
           : doc?.title && doc.title !== doc.filename
             ? doc.title
-            : "As you uploaded it";
+            : "As uploaded";
   const actions: ReactNode =
         file && doc ? (
           <div className="flex items-center gap-1">

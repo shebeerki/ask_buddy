@@ -1,18 +1,18 @@
-import { useQueries } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { BookOpen } from "lucide-react";
 import { useState } from "react";
 import { useAuth } from "../auth/AuthProvider";
 import { api } from "../lib/api";
 import { flatten, useLoadMore, usePagedList } from "../lib/paging";
-import type { DocumentItem, Page, SchoolClass } from "../lib/types";
+import { SEARCHABLE_KEY } from "../lib/queryKeys";
+import type { DocumentItem, SchoolClass, Searchable } from "../lib/types";
 import { StatusBadge } from "./DocumentStatus";
 import { DocumentViewer } from "./DocumentViewer";
 import { Spinner } from "./ui";
 
 /** The class's shared materials in the Library (spec 016 AC-18): read-only for students. */
 export function ClassMaterials() {
-  const { user } = useAuth();
-  const classes: SchoolClass[] = user?.student_class ? [user.student_class] : (user?.teacher_classes ?? []);
+  const classes = useMyClasses();
   const [viewing, setViewing] = useState<DocumentItem | null>(null);
   if (classes.length === 0) return null;
   return (
@@ -32,9 +32,7 @@ export function ClassMaterials() {
 }
 
 function ClassList({ schoolClass, onView, showSchool }: { schoolClass: SchoolClass; onView: (d: DocumentItem) => void; showSchool: boolean }) {
-  const list = usePagedList<DocumentItem>(["class-documents", schoolClass.id], `/api/v1/classes/${schoolClass.id}/documents`, { limit: 20 });
-  const sentinel = useLoadMore(Boolean(list.hasNextPage), list.isFetchingNextPage, () => void list.fetchNextPage());
-  const items = flatten(list.data?.pages);
+  const { list, sentinel, items } = useClassDocuments(schoolClass.id);
   return (
     <div className="overflow-hidden rounded-2xl border border-line bg-surface shadow-soft">
       <div className="border-b border-line bg-surface-2 px-4 py-2.5 text-sm font-semibold">
@@ -65,18 +63,20 @@ function ClassList({ schoolClass, onView, showSchool }: { schoolClass: SchoolCla
   );
 }
 
-/** How many ready materials the user's classes share (null while loading), for the chat's
- * "what am I searching" line. */
-export function useClassMaterialCount(): number | null {
+/** Ready documents the next question searches, own and class (undefined while loading). */
+export function useSearchable(): Searchable | undefined {
+  return useQuery({ queryKey: SEARCHABLE_KEY, queryFn: () => api<Searchable>("/api/v1/documents/searchable") }).data;
+}
+
+/** The classes whose materials the user studies. */
+export function useMyClasses(): SchoolClass[] {
   const { user } = useAuth();
-  const ids = user?.student_class ? [user.student_class.id] : (user?.teacher_classes ?? []).map((c) => c.id);
-  const counts = useQueries({
-    queries: ids.map((id) => ({
-      queryKey: ["class-documents", id, "count"],
-      queryFn: () => api<Page<DocumentItem>>(`/api/v1/classes/${id}/documents?limit=1`),
-    })),
-  });
-  if (ids.length === 0) return 0;
-  if (counts.some((c) => c.data === undefined)) return null;
-  return counts.reduce((sum, c) => sum + (c.data?.total ?? 0), 0);
+  return user?.student_class ? [user.student_class] : (user?.teacher_classes ?? []);
+}
+
+/** One class's materials, page by page. The Library and the sources pane share the cache. */
+export function useClassDocuments(classId: string) {
+  const list = usePagedList<DocumentItem>(["class-documents", classId], `/api/v1/classes/${classId}/documents`, { limit: 20 });
+  const sentinel = useLoadMore(Boolean(list.hasNextPage), list.isFetchingNextPage, () => void list.fetchNextPage());
+  return { list, sentinel, items: flatten(list.data?.pages), total: list.data?.pages[0]?.total ?? null };
 }

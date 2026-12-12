@@ -2,10 +2,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FileText, History, LibraryBig, PanelLeftClose, PanelLeftOpen, Plus, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, NavLink, useMatch, useNavigate } from "react-router-dom";
+import { useAuth } from "../auth/AuthProvider";
 import { api } from "../lib/api";
 import { usePersistentFlag } from "../lib/panes";
 import { SESSIONS_KEY } from "../lib/queryKeys";
-import type { ChatSessionList, DocumentList } from "../lib/types";
+import type { ChatSessionList, DocumentItem, DocumentList, SchoolClass } from "../lib/types";
+import { useClassDocuments, useMyClasses } from "./ClassMaterials";
 import { StatusBadge } from "./DocumentStatus";
 import { Spinner } from "./ui";
 
@@ -122,11 +124,10 @@ export function SourcesPane({
   );
 }
 
-function SectionHeader({ children, action }: { children: ReactNode; action?: ReactNode }) {
+function SectionHeader({ children }: { children: ReactNode }) {
   return (
-    <div className="flex items-center justify-between px-1 pt-2 pb-1.5">
+    <div className="px-1 pt-2 pb-1.5">
       <span className="text-xs font-semibold text-ink-2">{children}</span>
-      {action}
     </div>
   );
 }
@@ -144,8 +145,42 @@ function useMoreOnScroll(more: (() => void) | null) {
   return ref;
 }
 
+function SourceRow({ doc }: { doc: DocumentItem }) {
+  return (
+    <li className="flex items-center gap-2.5 rounded-xl px-2 py-2 hover:bg-surface-2">
+      <FileText className="size-4 shrink-0 text-ink-3" aria-hidden />
+      <span className="min-w-0 flex-1 truncate text-sm text-ink" title={doc.filename}>
+        {doc.filename}
+      </span>
+      {doc.status !== "indexed" && <StatusBadge status={doc.status} />}
+    </li>
+  );
+}
+
+/** A class's materials: searched with the user's own documents (spec 016 AC-15). */
+function ClassSources({ schoolClass }: { schoolClass: SchoolClass }) {
+  const { list, sentinel, items, total } = useClassDocuments(schoolClass.id);
+  return (
+    <section className="mt-3">
+      <SectionHeader>{`${schoolClass.grade_name} materials${total === null ? "" : ` · ${total}`}`}</SectionHeader>
+      {list.isLoading && <Skeleton />}
+      {total === 0 && <p className="px-1 py-1 text-sm text-ink-3">No materials shared yet.</p>}
+      <ul className="space-y-0.5">
+        {items.map((d) => (
+          <SourceRow key={d.id} doc={d} />
+        ))}
+      </ul>
+      <div ref={sentinel} />
+      {list.isFetchingNextPage && <Spinner className="mx-auto mt-2 size-4 text-ink-3" />}
+    </section>
+  );
+}
+
 function SourcesList({ onNavigate }: { onNavigate: () => void }) {
   const [limit, setLimit] = useState(STEP);
+  const classes = useMyClasses();
+  const { user } = useAuth();
+  const staff = user !== null && user.role !== "student";
   // Key under ["documents"], so live status updates (spec 004) patch it like the Library.
   const docs = useQuery({
     queryKey: ["documents", "pane", limit],
@@ -159,39 +194,27 @@ function SourcesList({ onNavigate }: { onNavigate: () => void }) {
 
   return (
     <>
-      <SectionHeader
-        action={
-          <Link
-            to="/documents"
-            onClick={onNavigate}
-            className="grid size-8 place-items-center rounded-full text-ink-2 hover:bg-surface-2 hover:text-ink"
-            aria-label="Add documents in the Library"
-            title="Add documents"
-          >
-            <Plus className="size-4" />
-          </Link>
-        }
-      >
-        {docs.data ? `All documents · ${total}` : "All documents"}
-      </SectionHeader>
-      {docs.isLoading && <Skeleton />}
-      {docs.data?.total === 0 && (
-        <div className="rounded-2xl border border-dashed border-line-strong p-4 text-center text-sm text-ink-2">
-          No documents yet.
-          <Link to="/documents" onClick={onNavigate} className="mt-1 block font-semibold text-brand-ink hover:underline">
-            Upload your notes
-          </Link>
-        </div>
+      {staff && (
+        <Link
+          to="/classes?tab=materials"
+          onClick={onNavigate}
+          className="mt-1 flex items-center justify-center gap-1.5 rounded-full border border-line py-2 text-xs font-semibold text-ink-2 hover:bg-surface-2 hover:text-ink"
+        >
+          <Plus className="size-3.5" aria-hidden /> Upload to a class
+        </Link>
       )}
+      {classes.map((c) => (
+        <ClassSources key={c.id} schoolClass={c} />
+      ))}
+      {classes.length === 0 && total === 0 && !docs.isLoading && (
+        <p className="px-1 py-3 text-sm text-ink-3">{staff ? "You have no classes to show here." : "You are not in a class yet."}</p>
+      )}
+      {docs.isLoading && <Skeleton />}
+      {/* Personal files, where there are any from before uploads went to classes (AC-28). */}
+      {total > 0 && <SectionHeader>{`Your own files · ${total}`}</SectionHeader>}
       <ul className="space-y-0.5">
         {docs.data?.items.map((d) => (
-          <li key={d.id} className="flex items-center gap-2.5 rounded-xl px-2 py-2 hover:bg-surface-2">
-            <FileText className="size-4 shrink-0 text-ink-3" aria-hidden />
-            <span className="min-w-0 flex-1 truncate text-sm text-ink" title={d.filename}>
-              {d.filename}
-            </span>
-            {d.status !== "indexed" && <StatusBadge status={d.status} />}
-          </li>
+          <SourceRow key={d.id} doc={d} />
         ))}
       </ul>
       <div ref={sentinel} />

@@ -145,6 +145,16 @@ class DocumentRepository:
         )
         return {str(status): int(count) for status, count in rows.all()}
 
+    async def searchable_counts(self, scope: SearchScope) -> tuple[int, int]:
+        """Ready documents the scope searches: (personal uploads, class materials)."""
+        rows = await self.session.execute(
+            select(Document.class_id.is_(None), func.count())
+            .where(readable(scope), Document.status == DocumentStatus.indexed.value)
+            .group_by(Document.class_id.is_(None))
+        )
+        counts = {bool(personal): int(count) for personal, count in rows.all()}
+        return counts.get(True, 0), counts.get(False, 0)
+
     async def get_by_hash(
         self, owner_id: uuid.UUID, content_hash: str, class_id: uuid.UUID | None = None
     ) -> Document | None:

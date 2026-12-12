@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, ChevronDown, ChevronRight, FileUp, Upload, Users, X } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Navigate } from "react-router-dom";
+import { Navigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "../auth/AuthProvider";
 import { StatusBadge } from "../components/DocumentStatus";
 import { Alert, Button, Spinner } from "../components/ui";
@@ -20,7 +20,9 @@ export default function ClassesPage() {
   const { user } = useAuth();
   const classes = useQuery({ queryKey: ["classes", "mine"], queryFn: () => api<SchoolClass[]>("/api/v1/classes/mine") });
   const [selected, setSelected] = useState<string | null>(null);
-  const [tab, setTab] = useState<"students" | "materials">("students");
+  // ?tab=materials: the "Upload" links in the chat and the Library land on the upload form.
+  const [params] = useSearchParams();
+  const [tab, setTab] = useState<"students" | "materials">(params.get("tab") === "materials" ? "materials" : "students");
 
   useEffect(() => {
     const first = classes.data?.[0];

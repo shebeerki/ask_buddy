@@ -58,7 +58,7 @@ async def emails() -> AsyncIterator[list[str]]:
 
 
 async def signup(client: httpx.AsyncClient, emails: list[str]) -> dict[str, str]:
-    return await support.signup(client, emails)
+    return await support.signup(client, emails, role="teacher")
 
 
 def auth(headers: dict[str, str]) -> dict[str, str]:

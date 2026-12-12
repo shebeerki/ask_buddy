@@ -57,8 +57,8 @@ async def test_clean_upload_is_indexed_and_review_usage_recorded(
 ) -> None:
     """AC-19: checked before embedding; clean files carry on as before."""
     _, _, moderator = fakes
-    student = await support.signup(client, emails, prefix="s")
-    doc = await personal_upload(client, student, "volcano.md", CLEAN)
+    uploader = await support.signup(client, emails, prefix="u", role="teacher")
+    doc = await personal_upload(client, uploader, "volcano.md", CLEAN)
     assert doc["status"] == "indexed"
     assert doc["review"] is None
     assert len(moderator.calls) == 1
@@ -132,8 +132,8 @@ async def test_reviewer_down_fails_closed(
     client: httpx.AsyncClient, emails: list[str], fakes: Fakes
 ) -> None:
     """AC-22."""
-    student = await support.signup(client, emails, prefix="s")
-    doc = await personal_upload(client, student, "outage.md", DOWN)
+    uploader = await support.signup(client, emails, prefix="u", role="teacher")
+    doc = await personal_upload(client, uploader, "outage.md", DOWN)
     assert doc["status"] == "pending_verification"
     assert doc["review"]["reason"] == "Automatic check unavailable"  # type: ignore[index]  # JSON
     assert await chunk_count(doc["id"]) == 0
@@ -148,8 +148,8 @@ async def test_admin_approve_indexes(
 ) -> None:
     """AC-23: approval indexes it without a second review and notifies the uploader."""
     _, _, moderator = fakes
-    student = await support.signup(client, emails, prefix="s")
-    doc = await personal_upload(client, student, "held.md", FLAGGED)
+    uploader = await support.signup(client, emails, prefix="u", role="teacher")
+    doc = await personal_upload(client, uploader, "held.md", FLAGGED)
     calls_before = len(moderator.calls)
 
     decided = await client.post(
@@ -158,13 +158,13 @@ async def test_admin_approve_indexes(
         headers=auth(boss),
     )
     assert decided.status_code == 200, decided.text
-    after = (await client.get(f"/api/v1/documents/{doc['id']}", headers=auth(student))).json()
+    after = (await client.get(f"/api/v1/documents/{doc['id']}", headers=auth(uploader))).json()
     assert after["status"] == "indexed"
     assert after["review"]["decision"] == "approved"
     assert after["review"]["note"] == "Fiction excerpt, fine"
     assert await chunk_count(doc["id"]) > 0
     assert len(moderator.calls) == calls_before  # not reviewed again
-    statuses = [e["status"] for e in notifier.to(student["id"], "document.status")]
+    statuses = [e["status"] for e in notifier.to(uploader["id"], "document.status")]
     assert "pending" in statuses
     assert statuses[-1] == "indexed"
 
@@ -183,8 +183,8 @@ async def test_admin_reject(
     notifier: RecordingNotifier,
     boss: dict[str, str],
 ) -> None:
-    student = await support.signup(client, emails, prefix="s")
-    doc = await personal_upload(client, student, "nope.md", FLAGGED)
+    uploader = await support.signup(client, emails, prefix="u", role="teacher")
+    doc = await personal_upload(client, uploader, "nope.md", FLAGGED)
     decided = await client.post(
         f"/api/v1/admin/resources/{doc['id']}/decision",
         json={"decision": "reject", "note": "Graphic content"},
@@ -193,7 +193,7 @@ async def test_admin_reject(
     assert decided.json()["status"] == "rejected"
     assert decided.json()["reviewed_at"] is not None
     assert await chunk_count(doc["id"]) == 0
-    event = notifier.to(student["id"], "document.status")[-1]
+    event = notifier.to(uploader["id"], "document.status")[-1]
     assert (event["status"], event["error"]) == ("rejected", "Graphic content")
     teacher = await support.signup(client, emails, prefix="t", role="teacher")
     forbidden = await client.post(

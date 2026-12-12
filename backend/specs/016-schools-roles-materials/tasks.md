@@ -28,8 +28,14 @@ Rules: one task at a time, each ends with its tests passing and the static check
     - [x] Teacher: Classes (students to approve, bulk upload, batches with per-file status)
     - [x] Class materials in the Library; chat start screen counts them; `.docx` accepted
     - [x] Screenshots at 1440 px and 390 px against a live backend with fake models: no console errors
-    - [ ] Sources pane and the composer's "All documents · N" chip still count personal uploads only
+    - [x] Sources pane lists class materials; the composer's "All documents · N" chip counts every
+          ready document chat searches (`GET /documents/searchable`)
+          Test: `test_materials.py::test_searchable_counts_match_chat_scope`
     - [ ] Check on a real phone; dark mode pass
+- [x] T10 Teachers upload, students ask (ACs: AC-28 to AC-31)
+    - `POST /documents` and `PUT /documents/{id}/file` need `TeacherUser`; fixed replies reworded
+    - Chat and Library upload boxes removed; teachers are linked to the class upload form; test mode heading
+    - Tests: `test_materials.py::test_students_cannot_upload`
 - [ ] T9 Check every AC by hand against the real stack (with a real `ANTHROPIC_API_KEY` for review),
       including one flagged file and one real Word file; then mark the spec Done
 

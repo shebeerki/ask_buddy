@@ -8,7 +8,9 @@ import {
   FileText,
   Trash2,
 } from "lucide-react";
-import { useRef, useState, type DragEvent, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
+import { Link } from "react-router-dom";
+import { useAuth } from "../auth/AuthProvider";
 import { ClassMaterials } from "../components/ClassMaterials";
 import { DocumentViewer } from "../components/DocumentViewer";
 import { StatusBadge } from "../components/DocumentStatus";
@@ -17,12 +19,14 @@ import { Alert, Button, Modal, Spinner } from "../components/ui";
 import { ApiError, api, uploadWithProgress } from "../lib/api";
 import { removeDocument, useLiveStatus } from "../lib/notifications";
 import type { DocumentItem, DocumentList } from "../lib/types";
-import { ALLOWED, MAX_MB, checkFile, formatSize, typeLabel } from "../lib/uploads";
+import { ALLOWED, checkFile, formatSize, typeLabel } from "../lib/uploads";
 
 const PAGE_SIZE = 20;
 
 export default function DocumentsPage() {
   const queryClient = useQueryClient();
+  const { user } = useAuth();
+  const staff = user !== null && user.role !== "student"; // students don't upload (AC-28)
   const [page, setPage] = useState(0);
 
   const documents = useQuery({
@@ -41,17 +45,35 @@ export default function DocumentsPage() {
     <div className="scrollbar-thin flex-1 overflow-y-auto">
       <div className="mx-auto max-w-5xl px-3 py-5 sm:px-6 sm:py-8 2xl:max-w-6xl">
         <div className="flex flex-col items-start gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-          <h1 className="font-display text-2xl font-semibold tracking-tight sm:text-3xl">Your library</h1>
+          <h1 className="font-display text-2xl font-semibold tracking-tight sm:text-3xl">Library</h1>
           <LiveBadge status={live} onRefresh={() => queryClient.invalidateQueries({ queryKey: ["documents"] })} />
         </div>
         <p className="mt-1 text-sm text-ink-2">
-          Your notes are private to your account. Once a file is <span className="font-semibold text-success-ink">Ready</span>,
-          you can ask about it in a study session.
+          {staff
+            ? "The materials your classes study from. Upload to a class and its students can ask about a file as soon as it is ready."
+            : "The materials your teachers share with your class. You can ask about any of them in a study session."}
         </p>
+        {staff && (
+          <Link
+            to="/classes?tab=materials"
+            className="mt-4 inline-flex items-center gap-2 rounded-full bg-action px-4 py-2.5 text-sm font-semibold text-on-action transition hover:bg-action-hover"
+          >
+            <CloudUpload className="size-4" aria-hidden /> Upload to a class
+          </Link>
+        )}
 
-        <UploadZone onUploaded={() => queryClient.invalidateQueries({ queryKey: ["documents"] })} />
+        <ClassMaterials />
 
-        <div className="mt-6 overflow-hidden rounded-2xl border border-line bg-surface shadow-soft sm:mt-8">
+        {/* Personal files: from before uploads went to classes (spec 016 AC-28, AC-29). */}
+        {documents.data?.total !== 0 && (
+        <section aria-label="Your own files">
+        {(documents.data?.total ?? 0) > 0 && (
+          <>
+            <h2 className="mt-8 font-display text-xl font-semibold tracking-tight">Your own files</h2>
+            <p className="mt-1 text-sm text-ink-2">Only you can see and search these.</p>
+          </>
+        )}
+        <div className="mt-4 overflow-hidden rounded-2xl border border-line bg-surface shadow-soft">
           {documents.isLoading ? (
             <div className="flex justify-center p-12">
               <Spinner className="size-5 text-ink-3" />
@@ -59,17 +81,6 @@ export default function DocumentsPage() {
           ) : documents.isError ? (
             <div className="p-4">
               <Alert>{documents.error.message}</Alert>
-            </div>
-          ) : documents.data?.total === 0 ? (
-            <div className="flex flex-col items-center px-6 py-14 text-center">
-              <div className="grid size-12 place-items-center rounded-2xl bg-peach-soft text-peach-ink">
-                <FileText className="size-6" />
-              </div>
-              <p className="mt-3 font-semibold">Your library is empty</p>
-              <p className="mt-1 max-w-sm text-sm text-ink-2">
-                Drop a PDF, Word, Markdown or text file above. It is split into passages and indexed for keyword and meaning
-                search, usually within a minute.
-              </p>
             </div>
           ) : (
             <>
@@ -81,7 +92,7 @@ export default function DocumentsPage() {
                   doc={d}
                   replacing={replace.target === d.id}
                   onView={() => setViewing(d)}
-                  onReplace={() => replace.pick(d)}
+                  onReplace={staff ? () => replace.pick(d) : undefined}
                   onDelete={() => setDeleting(d)}
                 />
               ))}
@@ -108,7 +119,7 @@ export default function DocumentsPage() {
                     doc={d}
                     replacing={replace.target === d.id}
                     onView={() => setViewing(d)}
-                    onReplace={() => replace.pick(d)}
+                    onReplace={staff ? () => replace.pick(d) : undefined}
                     onDelete={() => setDeleting(d)}
                   />
                 ))}
@@ -145,8 +156,8 @@ export default function DocumentsPage() {
             </button>
           </div>
         )}
-
-        <ClassMaterials />
+        </section>
+        )}
       </div>
     </div>
   );
@@ -185,7 +196,7 @@ function Row({
   doc: DocumentItem;
   replacing: boolean;
   onView: () => void;
-  onReplace: () => void;
+  onReplace?: () => void;
   onDelete: () => void;
 }) {
   return (
@@ -227,7 +238,7 @@ type RowProps = {
   doc: DocumentItem;
   replacing: boolean;
   onView: () => void;
-  onReplace: () => void;
+  onReplace?: () => void;
   onDelete: () => void;
 };
 
@@ -237,9 +248,11 @@ function RowActions({ doc, replacing, onView, onReplace, onDelete }: RowProps) {
       <IconButton label={`View ${doc.filename}`} onClick={onView}>
         <Eye className="size-4" />
       </IconButton>
-      <IconButton label={`Replace ${doc.filename} with a new version`} onClick={onReplace} disabled={replacing}>
-        {replacing ? <Spinner /> : <FilePen className="size-4" />}
-      </IconButton>
+      {onReplace && (
+        <IconButton label={`Replace ${doc.filename} with a new version`} onClick={onReplace} disabled={replacing}>
+          {replacing ? <Spinner /> : <FilePen className="size-4" />}
+        </IconButton>
+      )}
       <IconButton label={`Delete ${doc.filename}`} onClick={onDelete} danger>
         <Trash2 className="size-4" />
       </IconButton>
@@ -279,92 +292,6 @@ function DocCard({ doc, replacing, onView, onReplace, onDelete }: RowProps) {
         <RowActions doc={doc} replacing={replacing} onView={onView} onReplace={onReplace} onDelete={onDelete} />
       </div>
     </li>
-  );
-}
-
-function UploadZone({ onUploaded }: { onUploaded: () => void }) {
-  const input = useRef<HTMLInputElement>(null);
-  const [dragging, setDragging] = useState(false);
-  const [progress, setProgress] = useState<number | null>(null);
-  const [message, setMessage] = useState<{ tone: "error" | "success"; text: string } | null>(null);
-
-  const upload = useMutation({
-    mutationFn: (file: File) => {
-      const form = new FormData();
-      form.append("file", file);
-      return uploadWithProgress<DocumentItem>("/api/v1/documents", form, setProgress);
-    },
-    onSuccess: (doc) => {
-      setMessage({ tone: "success", text: `“${doc.filename}” uploaded. It will be ready to search shortly.` });
-      onUploaded();
-    },
-    onError: (err) =>
-      setMessage({ tone: "error", text: err instanceof ApiError ? err.message : "Upload failed. Please try again." }),
-    onSettled: () => setProgress(null),
-  });
-
-  function pick(file: File | undefined) {
-    if (!file || upload.isPending) return;
-    setMessage(null);
-    const problem = checkFile(file);
-    if (problem) {
-      setMessage({ tone: "error", text: problem });
-      return;
-    }
-    upload.mutate(file);
-  }
-
-  function onDrop(e: DragEvent) {
-    e.preventDefault();
-    setDragging(false);
-    pick(e.dataTransfer.files[0]);
-  }
-
-  return (
-    <div className="mt-6">
-      <div
-        role="button"
-        tabIndex={0}
-        aria-disabled={upload.isPending}
-        onClick={() => input.current?.click()}
-        onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && input.current?.click()}
-        onDragOver={(e) => {
-          e.preventDefault();
-          setDragging(true);
-        }}
-        onDragLeave={() => setDragging(false)}
-        onDrop={onDrop}
-        className={`flex cursor-pointer flex-col items-center rounded-3xl border-2 border-dashed px-6 py-10 text-center transition ${
-          dragging ? "border-brand bg-brand-soft" : "border-line-strong bg-surface/60 hover:border-brand/50 hover:bg-surface"
-        } ${upload.isPending ? "pointer-events-none opacity-80" : ""}`}
-      >
-        <div className="grid size-14 place-items-center rounded-2xl bg-brand-soft text-brand-ink shadow-soft">
-          <CloudUpload className="size-7" />
-        </div>
-        <p className="mt-4 font-semibold">{upload.isPending ? "Uploading…" : "Drop your notes here, or click to browse"}</p>
-        <p className="mt-1 text-sm text-ink-3">PDF (with a text layer), Word, Markdown or plain text · up to {MAX_MB} MB</p>
-        {progress !== null && (
-          <div className="mt-5 h-2 w-full max-w-xs overflow-hidden rounded-full bg-surface-2" aria-label="Upload progress">
-            <div className="h-full rounded-full bg-gradient-to-r from-brand to-peach transition-all" style={{ width: `${Math.round(progress * 100)}%` }} />
-          </div>
-        )}
-        <input
-          ref={input}
-          type="file"
-          accept={ALLOWED.join(",")}
-          className="hidden"
-          onChange={(e) => {
-            pick(e.target.files?.[0]);
-            e.target.value = "";
-          }}
-        />
-      </div>
-      {message && (
-        <div className="mt-3">
-          <Alert tone={message.tone}>{message.text}</Alert>
-        </div>
-      )}
-    </div>
   );
 }
 

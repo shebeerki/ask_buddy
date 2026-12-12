@@ -1,18 +1,16 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUp,
   BookOpen,
-  CloudUpload,
   ExternalLink,
   FileText,
+  FlaskConical,
   Layers,
   Lightbulb,
-  Paperclip,
   RotateCcw,
   Sparkles,
   Square,
   Upload,
-  X,
 } from "lucide-react";
 import {
   createContext,
@@ -23,15 +21,13 @@ import {
   useMemo,
   useRef,
   useState,
-  type DragEvent,
   type KeyboardEvent,
 } from "react";
 import Markdown, { type Components } from "react-markdown";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useAuth } from "../auth/AuthProvider";
 import remarkGfm from "remark-gfm";
-import { StatusBadge } from "../components/DocumentStatus";
-import { useClassMaterialCount } from "../components/ClassMaterials";
+import { useMyClasses, useSearchable } from "../components/ClassMaterials";
 import { DocumentViewer, type CitedPassage, type ViewerDoc } from "../components/DocumentViewer";
 import { Alert, Spinner } from "../components/ui";
 import { ApiError, api } from "../lib/api";
@@ -39,14 +35,12 @@ import { useMediaQuery, WIDE } from "../lib/panes";
 import { SESSIONS_KEY } from "../lib/queryKeys";
 import { splitAnswer } from "../lib/answerBlocks";
 import { streamChat } from "../lib/sse";
-import { useChatUploads, type ChatUpload } from "../lib/useChatUploads";
-import { ALLOWED, MAX_MB } from "../lib/uploads";
 import {
   totalInput,
   type ChatSession,
   type ChatSessionDetail,
   type ChatSessionList,
-  type DocumentList,
+  type Searchable,
   type Source,
   type TurnUsage,
 } from "../lib/types";
@@ -66,10 +60,13 @@ interface UiMessage {
 type FixedReason = "no_documents" | "processing" | "nothing_found";
 
 const SUGGESTIONS = [
-  "Summarise the key ideas in my notes",
+  "Summarise the key ideas",
   "Quiz me on the main concepts",
   "Explain the hardest topic simply",
 ];
+
+/** Where teachers and admins upload: every upload goes to a class (spec 016 AC-29). */
+const UPLOAD_PATH = "/classes?tab=materials";
 
 const SUGGESTION_TONES = ["bg-brand-soft text-brand-ink", "bg-peach-soft text-peach-ink", "bg-lavender-soft text-lavender-ink"];
 
@@ -105,17 +102,6 @@ export default function ChatPage() {
     [viewing],
   );
   const closeViewer = useCallback(() => setViewing(null), []);
-
-  const docs = useQuery({
-    queryKey: ["documents", "count"],
-    queryFn: () => api<DocumentList>("/api/v1/documents?limit=1"),
-  });
-
-  // Uploads from the chat itself (spec 013): attach button, drop zone, empty state, reply actions.
-  const uploads = useChatUploads();
-  const fileInput = useRef<HTMLInputElement>(null);
-  const [dragging, setDragging] = useState(false);
-  const pickFile = () => fileInput.current?.click();
 
   // Load a session's history when its id changes, except the one this page just created
   // (its messages are already on screen and streaming).
@@ -266,63 +252,25 @@ export default function ChatPage() {
     }
   }
 
-  // Class materials (spec 016) are searched too, so a student with none of their own can ask.
-  const classCount = useClassMaterialCount();
-  const noDocuments = docs.data?.total === 0 && classCount === 0;
-  const docCount = docs.data?.total ?? null;
+  // Teachers and admins upload (to a class) and try questions; students only ask (spec 016 AC-28).
+  const staff = user !== null && user.role !== "student";
+  const searchable = useSearchable();
+  const noDocuments = searchable?.total === 0;
   const firstName = (user?.full_name || "").trim().split(/\s+/)[0] || null;
   const empty = messages.length === 0 && !loadingHistory;
 
-  /** The question just before an assistant message, to ask it again after an upload. */
+  /** The question just before an assistant message, to ask it again after a fixed reply. */
   function questionBefore(key: string): string | null {
     const i = messages.findIndex((m) => m.key === key);
     for (let j = i - 1; j >= 0; j--) if (messages[j]?.role === "user") return messages[j]?.content ?? null;
     return null;
   }
 
-  function onDrop(e: DragEvent) {
-    e.preventDefault();
-    setDragging(false);
-    const file = e.dataTransfer.files[0];
-    if (file) void uploads.upload(file);
-  }
-
   return (
     <OpenDocument.Provider value={setViewing}>
     <div className="relative flex min-h-0 flex-1">
-    <div
-      className="relative flex min-h-0 min-w-0 flex-1 flex-col"
-      onDragOver={(e) => {
-        if (!e.dataTransfer.types.includes("Files")) return;
-        e.preventDefault();
-        setDragging(true);
-      }}
-      onDragLeave={(e) => {
-        // Only when the pointer leaves the chat, not when it moves between its children.
-        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
-      }}
-      onDrop={onDrop}
-    >
-      {dragging && (
-        <div className="pointer-events-none absolute inset-2 z-20 grid place-items-center rounded-3xl border-2 border-dashed border-brand bg-brand-soft/80 backdrop-blur-sm">
-          <div className="text-center">
-            <CloudUpload className="mx-auto size-8 text-brand-ink" aria-hidden />
-            <p className="mt-2 font-semibold text-brand-ink">Drop to add it to your library</p>
-            <p className="text-sm text-ink-2">PDF, Word, Markdown or plain text · up to {MAX_MB} MB</p>
-          </div>
-        </div>
-      )}
-      <input
-        ref={fileInput}
-        type="file"
-        accept={ALLOWED.join(",")}
-        className="hidden"
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          if (file) void uploads.upload(file);
-          e.target.value = "";
-        }}
-      />
+    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+      {staff && <TestModeBar admin={user?.role === "admin"} />}
       <div
         ref={scrollRef}
         onScroll={(e) => {
@@ -341,11 +289,10 @@ export default function ChatPage() {
           {empty && !loadError && (
             <EmptyState
               firstName={firstName}
-              docCount={docCount}
-              classCount={classCount}
+              searchable={searchable}
               noDocuments={noDocuments}
               onPick={send}
-              onUpload={pickFile}
+              staff={staff}
             />
           )}
           <div className="space-y-7">
@@ -360,10 +307,10 @@ export default function ChatPage() {
                 <AssistantMessage
                   key={m.key}
                   message={m}
-                  onUpload={pickFile}
-                  // After a fixed reply: ask again once there is something to search.
+                  staff={staff}
+                  // After a fixed reply: materials may have become ready since.
                   onRetry={
-                    m.reason && !streaming && (m.reason !== "no_documents" || uploads.anyReady)
+                    m.reason && !streaming
                       ? () => {
                           const q = questionBefore(m.key);
                           if (q) void send(q);
@@ -377,14 +324,12 @@ export default function ChatPage() {
         </div>
       </div>
 
-      <UploadTray items={uploads.items} onDismiss={uploads.dismiss} />
       <Composer
-        onAttach={pickFile}
         streaming={streaming}
         onSend={send}
         onStop={() => abortRef.current?.abort()}
-        placeholder={noDocuments ? "Upload your notes first, then ask about them…" : "Ask anything about your notes…"}
-        docCount={docCount}
+        placeholder={staff ? "Try a question your students might ask…" : "Ask anything about your class materials…"}
+        searchable={searchable}
       />
     </div>
     {/* The cited document: a pane beside the chat from 1280 px, over it at 1024–1279 px
@@ -403,57 +348,74 @@ export default function ChatPage() {
   );
 }
 
-function scopeLine(own: number | null, shared: number | null): string {
-  const parts = [own ? `${own} of your documents` : "", shared ? `${shared} class material${shared === 1 ? "" : "s"}` : ""].filter(Boolean);
-  return parts.length ? `Searching ${parts.join(" and ")}. ` : "";
+/** Tells a teacher or admin that this chat is for trying out materials (spec 016 AC-30). */
+function TestModeBar({ admin }: { admin: boolean }) {
+  const grades = useMyClasses().map((c) => c.grade_name);
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line bg-lavender-soft px-4 py-2 text-xs text-lavender-ink lg:rounded-t-3xl">
+      <span className="inline-flex items-center gap-1.5 font-semibold">
+        <FlaskConical className="size-3.5" aria-hidden /> {admin ? "Admin test mode" : "Teacher test mode"}
+      </span>
+      <span>
+        {admin ? "Searches the files you uploaded." : grades.length > 0 ? `Searches ${grades.join(", ")} materials.` : ""} Students can't see
+        this chat.
+      </span>
+      <Link to={UPLOAD_PATH} className="ml-auto inline-flex items-center gap-1 font-semibold hover:underline">
+        <Upload className="size-3.5" aria-hidden /> Upload to a class
+      </Link>
+    </div>
+  );
+}
+
+/** "2 of your documents and 3 class materials", or null when nothing is ready (or loaded). */
+function searchedParts(s: Searchable | undefined): string | null {
+  if (!s?.total) return null;
+  const shared = `${s.class_materials} class material${s.class_materials === 1 ? "" : "s"}`;
+  return [s.own ? `${s.own} of your documents` : "", s.class_materials ? shared : ""].filter(Boolean).join(" and ");
 }
 
 function EmptyState({
   firstName,
-  docCount,
-  classCount,
+  searchable,
   noDocuments,
+  staff,
   onPick,
-  onUpload,
 }: {
   firstName: string | null;
-  docCount: number | null;
-  classCount: number | null;
+  searchable: Searchable | undefined;
   noDocuments: boolean;
+  staff: boolean;
   onPick: (q: string) => void;
-  onUpload: () => void;
 }) {
+  const searched = searchedParts(searchable);
   return (
     <div className="pt-8 sm:pt-16">
       <div className="grid size-12 place-items-center rounded-2xl bg-brand-soft text-brand-ink">
         <Sparkles className="size-6" aria-hidden />
       </div>
       <h1 className="mt-5 font-display text-4xl font-semibold tracking-tight text-balance sm:text-5xl">
-        {firstName ? `Hi ${firstName}, what are we studying?` : "What are we studying today?"}
+        {staff ? "Test your materials" : firstName ? `Hi ${firstName}, what are we studying?` : "What are we studying today?"}
       </h1>
       <p className="mt-3 max-w-xl text-ink-2">
-        {scopeLine(docCount, classCount)}
-        Answers come only from your notes and class materials, with sources you can check.
+        {searched && `Searching ${searched}. `}
+        {staff ? "Ask what a student might ask, and check the answer and its sources." : "Answers come only from your class materials, with sources you can check."}
       </p>
       {noDocuments ? (
         <div className="mt-8 rounded-3xl border border-line bg-canvas p-6">
-          <h2 className="font-display text-xl font-semibold">Start with your notes</h2>
-          <p className="mt-1 text-sm text-ink-2">Upload a PDF, Word, Markdown or text file. Once it shows Ready, ask anything about it.</p>
-          <div className="mt-5 flex flex-wrap items-center gap-3">
-            <button
-              type="button"
-              onClick={onUpload}
-              className="inline-flex items-center gap-2 rounded-full bg-action px-5 py-3 text-sm font-semibold text-on-action transition hover:bg-action-hover"
+          <h2 className="font-display text-xl font-semibold">{staff ? "Nothing to test yet" : "No class materials yet"}</h2>
+          <p className="mt-1 text-sm text-ink-2">
+            {staff
+              ? "Upload chapters or notes to a class. Once they are ready, you and the class's students can ask about them."
+              : "Your teacher hasn't shared anything that is ready yet. Check back soon."}
+          </p>
+          {staff && (
+            <Link
+              to={UPLOAD_PATH}
+              className="mt-5 inline-flex items-center gap-2 rounded-full bg-action px-5 py-3 text-sm font-semibold text-on-action transition hover:bg-action-hover"
             >
-              <Upload className="size-4" aria-hidden /> Upload your first notes
-            </button>
-            <span className="text-xs text-ink-3">
-              or drop a file here ·{" "}
-              <Link to="/documents" className="font-medium text-brand-ink hover:underline">
-                open your library
-              </Link>
-            </span>
-          </div>
+              <Upload className="size-4" aria-hidden /> Upload class materials
+            </Link>
+          )}
         </div>
       ) : (
         <div className="mt-8 grid w-full gap-2.5 sm:grid-cols-3">
@@ -482,11 +444,11 @@ function linkCitations(text: string): string {
 
 function AssistantMessage({
   message,
-  onUpload,
+  staff,
   onRetry,
 }: {
   message: UiMessage;
-  onUpload: () => void;
+  staff: boolean;
   onRetry?: () => void;
 }) {
   const [highlight, setHighlight] = useState<number | null>(null);
@@ -534,7 +496,7 @@ function AssistantMessage({
                 <span key={d} className="size-1.5 animate-bounce rounded-full bg-brand" style={{ animationDelay: `${d}ms` }} />
               ))}
             </span>
-            {message.sources.length > 0 ? `Reading ${message.sources.length} passages…` : "Searching your documents…"}
+            {message.sources.length > 0 ? `Reading ${message.sources.length} passages…` : "Searching the materials…"}
           </div>
         )}
         {message.content && (
@@ -565,14 +527,13 @@ function AssistantMessage({
         )}
         {message.reason && !message.streaming && (
           <div className="mt-3 flex flex-wrap gap-2">
-            {message.reason !== "processing" && (
-              <button
-                type="button"
-                onClick={onUpload}
+            {staff && message.reason !== "processing" && (
+              <Link
+                to={UPLOAD_PATH}
                 className="inline-flex items-center gap-1.5 rounded-full bg-action px-3.5 py-2 text-sm font-semibold text-on-action transition hover:bg-action-hover"
               >
-                <Upload className="size-4" aria-hidden /> Upload a file
-              </button>
+                <Upload className="size-4" aria-hidden /> Upload class materials
+              </Link>
             )}
             {onRetry && (
               <button
@@ -659,21 +620,20 @@ function Sources({ sources, highlight }: { sources: Source[]; highlight: number 
 }
 
 function Composer({
-  onAttach,
   streaming,
   onSend,
   onStop,
   placeholder,
-  docCount,
+  searchable,
 }: {
-  onAttach: () => void;
   streaming: boolean;
   onSend: (text: string) => void;
   onStop: () => void;
   placeholder: string;
-  docCount: number | null;
+  searchable: Searchable | undefined;
 }) {
   const [text, setText] = useState("");
+  const searched = searchedParts(searchable);
   const ref = useRef<HTMLTextAreaElement>(null);
 
   useLayoutEffect(() => {
@@ -704,22 +664,13 @@ function Composer({
           <Link
             to="/documents"
             className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-ink-2 transition hover:bg-surface-2 hover:text-ink"
-            title="Searching all your documents. Manage them in the Library."
+            title={`${searched ? `Searching ${searched}` : "Searches class materials once they are ready"}. Open the Library.`}
           >
             <Layers className="size-3.5" aria-hidden />
-            {docCount === null ? "All documents" : `All documents · ${docCount}`}
+            {searchable ? `All documents · ${searchable.total}` : "All documents"}
           </Link>
         </div>
         <div className="flex items-end gap-1.5 rounded-[1.75rem] border border-line-strong/70 bg-canvas p-2 transition focus-within:border-ink-3 focus-within:bg-surface">
-          <button
-            type="button"
-            onClick={onAttach}
-            className="grid size-10 shrink-0 place-items-center rounded-full text-ink-3 transition hover:bg-surface-2 hover:text-ink sm:size-9"
-            aria-label="Add a document"
-            title="Add a document (PDF, Markdown, text)"
-          >
-            <Paperclip className="size-4.5" />
-          </button>
           <textarea
             ref={ref}
             rows={1}
@@ -728,7 +679,7 @@ function Composer({
             onKeyDown={onKeyDown}
             placeholder={placeholder}
             aria-label="Message"
-            className="scrollbar-thin max-h-[200px] min-w-0 flex-1 resize-none bg-transparent px-1.5 py-2 text-base text-ink placeholder:text-ink-3 focus:outline-none focus-visible:outline-none sm:text-[15px]"
+            className="scrollbar-thin max-h-[200px] min-w-0 flex-1 resize-none bg-transparent px-3 py-2 text-base text-ink placeholder:text-ink-3 focus:outline-none focus-visible:outline-none sm:text-[15px]"
           />
           {streaming ? (
             <button
@@ -754,50 +705,6 @@ function Composer({
           Enter to send · Shift+Enter for a new line · Answers can be wrong, so check the sources.
         </p>
       </div>
-    </div>
-  );
-}
-
-/** Files uploaded from the chat, with live status (spec 013 AC-3). */
-function UploadTray({ items, onDismiss }: { items: ChatUpload[]; onDismiss: (key: string) => void }) {
-  if (items.length === 0) return null;
-  return (
-    <div className="px-3 sm:px-6">
-      <ul className="mx-auto flex max-w-3xl flex-wrap gap-2 pb-1 2xl:max-w-4xl" aria-label="Uploads">
-        {items.map((u) => (
-          <li
-            key={u.key}
-            className="flex max-w-full animate-rise items-center gap-2 rounded-full border border-line bg-surface py-1.5 pr-1.5 pl-3 text-xs"
-          >
-            <FileText className="size-3.5 shrink-0 text-ink-3" aria-hidden />
-            <span className="min-w-0 truncate font-medium text-ink" title={u.filename}>
-              {u.filename}
-            </span>
-            {u.progress !== null ? (
-              <span className="flex items-center gap-1.5 text-ink-3">
-                <span className="h-1.5 w-14 overflow-hidden rounded-full bg-surface-2" aria-hidden>
-                  <span className="block h-full rounded-full bg-brand" style={{ width: `${Math.round(u.progress * 100)}%` }} />
-                </span>
-                {Math.round(u.progress * 100)}%
-              </span>
-            ) : u.status ? (
-              <StatusBadge status={u.status} />
-            ) : u.error ? null : (
-              <Spinner className="size-3.5 text-ink-3" />
-            )}
-            {u.error && <span className="min-w-0 truncate text-danger-ink" title={u.error}>{u.error}</span>}
-            {u.note && !u.error && <span className="min-w-0 truncate text-ink-3" title={u.note}>{u.note}</span>}
-            <button
-              type="button"
-              onClick={() => onDismiss(u.key)}
-              className="grid size-7 shrink-0 place-items-center rounded-lg text-ink-3 hover:bg-surface-2 hover:text-ink"
-              aria-label={`Dismiss ${u.filename}`}
-            >
-              <X className="size-3.5" />
-            </button>
-          </li>
-        ))}
-      </ul>
     </div>
   );
 }

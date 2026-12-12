@@ -10,7 +10,7 @@ import httpx
 from sqlalchemy import select, text
 
 from app.access import search_scope
-from app.db.models import Chunk, User
+from app.db.models import Chunk, Document, DocumentStatus, User
 from app.db.repositories.search import SearchRepository
 from app.db.session import SessionFactory
 from app.llm.chat import FakeChatModel
@@ -196,6 +196,86 @@ async def test_student_reads_class_documents(
     # Class materials are not in the student's personal library list.
     personal = (await client.get("/api/v1/documents", headers=auth(student))).json()
     assert doc_id not in [d["id"] for d in personal["items"]]
+
+
+async def test_searchable_counts_match_chat_scope(
+    client: httpx.AsyncClient, emails: list[str], fakes: Fakes
+) -> None:
+    """AC-15: the count shown in chat is own uploads plus class materials, ready files only."""
+    grade9 = support.DEFAULT[0].classes[GRADE_9]
+
+    async def counts(who: dict[str, str]) -> dict[str, int]:
+        response = await client.get("/api/v1/documents/searchable", headers=auth(who))
+        assert response.status_code == 200, response.text
+        body: dict[str, int] = response.json()
+        assert body["total"] == body["own"] + body["class_materials"]
+        return body
+
+    teacher = await support.signup(client, emails, prefix="t", role="teacher")
+    student = await support.signup(client, emails, prefix="s")
+    outsider = await support.signup(client, emails, prefix="s", grades=(GRADE_10,))
+    waiting = await support.signup(client, emails, prefix="s", approve=False)
+    # Other tests share this class, so compare with what was there before.
+    before, outside = await counts(student), await counts(outsider)
+    assert before["own"] == 0
+
+    up = await upload(
+        client,
+        teacher,
+        grade9,
+        [("count-a.md", CHAPTER_1 + b"\ncount a"), ("count-b.md", CHAPTER_3 + b"\ncount b")],
+    )
+    held_id = uuid.UUID(up.json()["files"][1]["document"]["id"])
+    after = await counts(student)
+    assert after["class_materials"] == before["class_materials"] + 2
+    # The teacher uploaded them, but they are class materials, counted once.
+    assert await counts(teacher) == after
+    assert await counts(outsider) == outside
+
+    # A file held for verification is not searched, so nobody counts it, its uploader included.
+    async with SessionFactory() as session, session.begin():
+        held = await session.get(Document, held_id)
+        assert held is not None
+        held.status = DocumentStatus.pending_verification.value
+    assert (await counts(student))["class_materials"] == before["class_materials"] + 1
+    assert (await counts(teacher))["class_materials"] == before["class_materials"] + 1
+
+    await client.post(
+        "/api/v1/documents",
+        files={"file": ("mine.md", b"# Mine\n\nMy own notes.\n")},
+        headers=auth(teacher),
+    )
+    assert (await counts(teacher))["own"] == 1
+    assert (await counts(student))["own"] == 0  # a private upload is the teacher's alone
+    assert (
+        await client.get("/api/v1/documents/searchable", headers=auth(waiting))
+    ).status_code == 403
+
+
+async def test_students_cannot_upload(
+    client: httpx.AsyncClient, emails: list[str], fakes: Fakes
+) -> None:
+    """AC-28: no upload or replace for students; a file from before the change stays theirs."""
+    student = await support.signup(client, emails, prefix="s")
+    teacher = await support.signup(client, emails, prefix="t", role="teacher")
+    note = {"file": ("note.md", b"# Note\n\nOld personal note.\n")}
+    refused = await client.post("/api/v1/documents", files=note, headers=auth(student))
+    assert refused.status_code == 403
+    assert refused.json()["detail"] == "Only teachers can do this."
+
+    allowed = await client.post("/api/v1/documents", files=note, headers=auth(teacher))
+    assert allowed.status_code == 202
+    doc_id = allowed.json()["id"]
+    # Make it the student's, as if uploaded before students lost uploading.
+    async with SessionFactory() as session, session.begin():
+        old = await session.get(Document, uuid.UUID(doc_id))
+        assert old is not None
+        old.owner_id = uuid.UUID(student["id"])
+    path = f"/api/v1/documents/{doc_id}"
+    assert (await client.get(f"{path}/file", headers=auth(student))).status_code == 200
+    replaced = await client.put(f"{path}/file", files=note, headers=auth(student))
+    assert replaced.status_code == 403
+    assert (await client.delete(path, headers=auth(student))).status_code == 204
 
 
 async def test_permissions(client: httpx.AsyncClient, emails: list[str], fakes: Fakes) -> None:

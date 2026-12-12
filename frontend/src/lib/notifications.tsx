@@ -178,7 +178,7 @@ function applyDocumentEvent(
 ) {
   // Update every cached page of the documents list in place: the row changes instantly.
   queryClient.setQueriesData<DocumentList>({ queryKey: ["documents"] }, (old) =>
-    old
+    old?.items // the searchable counts share this key prefix but have no rows
       ? {
           ...old,
           items: old.items.map((d) =>
@@ -207,7 +207,7 @@ function applyDocumentEvent(
 
 export function removeDocument(queryClient: QueryClient, documentId: string) {
   queryClient.setQueriesData<DocumentList>({ queryKey: ["documents"] }, (old) =>
-    old && old.items.some((d) => d.id === documentId)
+    old?.items?.some((d) => d.id === documentId)
       ? { ...old, items: old.items.filter((d) => d.id !== documentId), total: old.total - 1 }
       : old,
   );

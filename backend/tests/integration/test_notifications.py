@@ -76,7 +76,7 @@ def signup(api: TestClient, emails: list[str]) -> str:
     emails.append(email)
     response = api.post(
         "/api/v1/auth/signup",
-        json={"email": email, "password": "s3cret-pass", **support.profile()},
+        json={"email": email, "password": "s3cret-pass", **support.profile(role="teacher")},
     )
     assert response.status_code == 201, response.text
     assert api.portal is not None

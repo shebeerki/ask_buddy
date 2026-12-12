@@ -11,10 +11,10 @@ from fastapi import APIRouter, BackgroundTasks, File, HTTPException, Query, Uplo
 from fastapi.responses import FileResponse, JSONResponse
 
 from app.access import search_scope
-from app.api.schemas.documents import DocumentList, DocumentOut, document_out
+from app.api.schemas.documents import DocumentList, DocumentOut, SearchableOut, document_out
 from app.db.models import Document
 from app.db.repositories.documents import DocumentRepository
-from app.dependencies import ApprovedUser, SessionDep
+from app.dependencies import ApprovedUser, SessionDep, TeacherUser
 from app.documents.service import (
     DocumentNotFoundError,
     DocumentService,
@@ -45,7 +45,7 @@ def _duplicate(exc: DuplicateDocumentError) -> JSONResponse:
 )
 async def upload_document(
     file: Annotated[UploadFile, File()],
-    user: ApprovedUser,
+    user: TeacherUser,  # students don't upload (spec 016 AC-28)
     session: SessionDep,
     background: BackgroundTasks,
 ) -> DocumentOut:
@@ -92,6 +92,16 @@ async def list_documents(
 ) -> DocumentList:
     items, total = await DocumentRepository(session).list_with_counts(user.id, limit, offset)
     return DocumentList(items=[document_out(i.document, i.chunk_count) for i in items], total=total)
+
+
+@router.get("/searchable")
+async def searchable_documents(user: ApprovedUser, session: SessionDep) -> SearchableOut:
+    """How many documents chat searches for this user (spec 016 AC-15): the same scope as
+    retrieval, ready documents only. Declared before `/{document_id}`, which would match it."""
+    own, shared = await DocumentRepository(session).searchable_counts(
+        await search_scope(session, user)
+    )
+    return SearchableOut(own=own, class_materials=shared, total=own + shared)
 
 
 @router.get("/{document_id}", responses={404: {}})
@@ -147,7 +157,7 @@ def stored_file_response(document: Document) -> FileResponse:
 async def replace_document_file(
     document_id: uuid.UUID,
     file: Annotated[UploadFile, File()],
-    user: ApprovedUser,
+    user: TeacherUser,  # students don't upload (spec 016 AC-28)
     session: SessionDep,
     background: BackgroundTasks,
 ) -> DocumentOut:

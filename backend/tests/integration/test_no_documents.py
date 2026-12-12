@@ -48,7 +48,7 @@ async def emails() -> AsyncIterator[list[str]]:
 
 
 async def signup(client: httpx.AsyncClient, emails: list[str]) -> dict[str, str]:
-    return support.auth(await support.signup(client, emails, prefix="nodocs"))
+    return support.auth(await support.signup(client, emails, prefix="nodocs", role="teacher"))
 
 
 def sse_events(body: str) -> list[tuple[str, dict[str, Any]]]:

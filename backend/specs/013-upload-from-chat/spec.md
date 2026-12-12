@@ -4,6 +4,9 @@ Status: In progress · Owner: Shebeer · Date: 2026-12-07 · Approved in chat on
 ("add upload button in chat page … let the user upload it from same page rather than going to
 another page") · Tasks: [tasks.md](tasks.md)
 
+> Superseded on 2026-12-12 by [016](../016-schools-roles-materials/spec.md) AC-28 and AC-29: only
+> teachers upload, always to a class, so the chat no longer has an upload control.
+
 ## Problem
 Uploading only happens on the Library page. A new user lands in an empty chat with a link away
 from it, and a user who asks before uploading gets "upload your notes first" with no way to do

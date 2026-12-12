@@ -36,6 +36,14 @@ class DocumentList(BaseModel):
     total: int
 
 
+class SearchableOut(BaseModel):
+    """Ready documents a question searches: personal uploads and class materials."""
+
+    own: int
+    class_materials: int
+    total: int
+
+
 class BatchOut(BaseModel):
     id: uuid.UUID
     class_id: uuid.UUID

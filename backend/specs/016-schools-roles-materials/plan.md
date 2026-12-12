@@ -49,6 +49,8 @@ Page shape: `{items, next_cursor, total?}`; query `limit` (1–100), `cursor`.
 | `GET /classes/{id}/batches` | teacher of class, admin | `limit, cursor` | Page of `BatchOut` (status counts) |
 | `GET /batches/{id}` | teacher of class, admin | | `BatchOut` + `documents: [DocumentOut]` |
 | `GET /classes/{id}/documents` | member (approved student, teacher), admin | `limit, cursor` | Page of ready `DocumentOut` |
+| `POST /documents`, `PUT /documents/{id}/file` | teacher, admin (AC-28) | | as today; 403 for students |
+| `GET /documents/searchable` | approved | | `{own, class_materials, total}`: ready documents chat searches |
 | `GET /documents/{id}`, `/file` | owner or class member | | as today, now scope-checked |
 | `DELETE /documents/{id}` | owner, teacher of class, admin | | 204 |
 
@@ -145,6 +147,8 @@ Unit tests have no I/O; integration tests run against ParadeDB with `FakeEmbedde
 | AC-13, AC-14 | `tests/integration/test_materials.py::test_batch_upload_and_tracking` |
 | AC-15 | `test_materials.py::test_class_scope_in_both_branches` (student of class finds it via BM25 and vector, other class doesn't) |
 | AC-16, AC-26 | `test_materials.py::test_permissions` |
+| AC-28 | `test_materials.py::test_students_cannot_upload` |
+| AC-29 to AC-31 | by hand (no frontend tests); reply text in `test_no_documents.py` |
 | AC-17 | `tests/unit/test_docx_parser.py` |
 | AC-18 | `test_materials.py::test_student_reads_class_document` |
 | AC-19, AC-20, AC-21, AC-22 | `tests/integration/test_review.py::test_flagged_held_without_chunks`, `::test_reviewer_down_fails_closed`; `tests/unit/test_moderation.py` (windows, fake, prompt wraps text) |

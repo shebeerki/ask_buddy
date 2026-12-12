@@ -30,4 +30,7 @@ or after their code; 0012, 0014 and 0015 record choices the owner made in conver
 | 0015 | [Don't call the model when there is nothing to answer from](0015-no-model-call-without-passages.md) | Accepted | 2026-12-07 | 003, 013 |
 | 0017 | [Paginate lists with signed keyset cursors](0017-cursor-pagination.md) | Accepted | 2026-12-08 | 014 |
 | 0018 | [A topic's scope is an explicit document list, filtered inside both search branches](0018-topic-scope-as-document-list.md) | Proposed | 2026-12-08 | 014 |
+| 0019 | [Three roles on the user row, with an approval chain](0019-roles-and-approval-chain.md) | Accepted | 2026-12-11 | 016 |
+| 0020 | [Class materials are searched through a class id on every chunk](0020-class-materials-in-search-sql.md) | Accepted | 2026-12-11 | 016 |
+| 0021 | [Review uploads with a model before indexing; hold flagged files, fail closed](0021-content-review-before-indexing.md) | Accepted | 2026-12-11 | 016 |
 | 0016 | [Guardrails as deterministic checks around the model](0016-deterministic-guardrails.md) | Proposed (branches, not merged) | 2026-12-07 | 010, 011 |

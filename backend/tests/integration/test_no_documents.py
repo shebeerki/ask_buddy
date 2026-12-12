@@ -18,6 +18,7 @@ from app.llm import embeddings as embeddings_module
 from app.llm.chat import FakeChatModel
 from app.llm.embeddings import FakeEmbedder
 from app.main import app
+from tests.integration import support
 
 NOTES = b"# Refunds\n\nRefunds are allowed within 30 days of purchase if the product is unused.\n"
 
@@ -47,12 +48,7 @@ async def emails() -> AsyncIterator[list[str]]:
 
 
 async def signup(client: httpx.AsyncClient, emails: list[str]) -> dict[str, str]:
-    email = f"nodocs-{uuid.uuid4().hex[:10]}@example.com"
-    emails.append(email)
-    response = await client.post(
-        "/api/v1/auth/signup", json={"email": email, "password": "s3cret-pass"}
-    )
-    return {"Authorization": f"Bearer {response.json()['access_token']}"}
+    return support.auth(await support.signup(client, emails, prefix="nodocs"))
 
 
 def sse_events(body: str) -> list[tuple[str, dict[str, Any]]]:

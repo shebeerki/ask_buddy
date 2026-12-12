@@ -21,6 +21,7 @@ from app.llm import embeddings as embeddings_module
 from app.llm.chat import FakeChatModel
 from app.llm.embeddings import FakeEmbedder
 from app.main import app
+from tests.integration import support
 
 MARKDOWN = b"""# Refund Policy
 
@@ -57,13 +58,7 @@ async def emails() -> AsyncIterator[list[str]]:
 
 
 async def signup(client: httpx.AsyncClient, emails: list[str]) -> dict[str, str]:
-    email = f"user-{uuid.uuid4().hex[:10]}@example.com"
-    emails.append(email)
-    response = await client.post(
-        "/api/v1/auth/signup", json={"email": email, "password": "s3cret-pass", "full_name": "T"}
-    )
-    assert response.status_code == 201, response.text
-    return {"Authorization": f"Bearer {response.json()['access_token']}", "email": email}
+    return await support.signup(client, emails)
 
 
 def auth(headers: dict[str, str]) -> dict[str, str]:
@@ -87,7 +82,8 @@ def sse_events(body: str) -> list[tuple[str, dict[str, Any]]]:
 async def test_auth_flow(client: httpx.AsyncClient, emails: list[str]) -> None:
     user = await signup(client, emails)
     again = await client.post(
-        "/api/v1/auth/signup", json={"email": user["email"].upper(), "password": "another-pass"}
+        "/api/v1/auth/signup",
+        json={"email": user["email"].upper(), "password": "another-pass", **support.profile()},
     )
     assert again.status_code == 409  # emails are case-insensitive
 
@@ -164,23 +160,25 @@ async def test_upload_index_search_and_isolation(
         assert usage == 1
 
     # AC-3 / AC-4: both indexes answer, and only within the owner's chunks.
-    from app.db.repositories.search import SearchRepository
+    from app.db.repositories.search import SearchRepository, SearchScope
 
     async with SessionFactory() as session, session.begin():
         search = SearchRepository(session)
-        hits = await search.bm25(alice_id, "refunded", 10)  # stemmed: refunded -> refund
+        hits = await search.bm25(
+            SearchScope(alice_id), "refunded", 10
+        )  # stemmed: refunded -> refund
         assert hits
         assert {str(h.document_id) for h in hits} == {doc_id}
         own = hits[0]
         stored = (
             await session.execute(select(Chunk.embedding).where(Chunk.id == own.chunk_id))
         ).scalar_one()
-        vector_hits = await search.vector(alice_id, list(stored), 5, embedder.model)
+        vector_hits = await search.vector(SearchScope(alice_id), list(stored), 5, embedder.model)
         # Vectors from another model are never compared with this one (ADR 0014).
-        assert await search.vector(alice_id, list(stored), 5, "another-model") == []
+        assert await search.vector(SearchScope(alice_id), list(stored), 5, "another-model") == []
         assert vector_hits[0].chunk_id == own.chunk_id  # its own embedding is nearest
         assert all(str(h.document_id) == doc_id for h in vector_hits)
-        bob_hits = await search.bm25(bob_id, "refunded", 10)
+        bob_hits = await search.bm25(SearchScope(bob_id), "refunded", 10)
         assert all(str(h.document_id) != doc_id for h in bob_hits)
 
 

@@ -45,7 +45,18 @@ class Settings(BaseSettings):
     # --- Uploads (spec 002)
     UPLOAD_DIR: Path = Path("/data/uploads")
     MAX_UPLOAD_MB: int = 20
-    ALLOWED_EXTENSIONS: str = ".pdf,.md,.txt"
+    ALLOWED_EXTENSIONS: str = ".pdf,.md,.txt,.docx"
+    MAX_BATCH_FILES: int = 50  # files in one bulk upload of class materials (spec 016)
+
+    # --- Content review of uploads (spec 016, ADR 0021). Flagged files are held for an admin.
+    # claude: Claude with structured output; fake: flags text containing FAKE_FLAG_MARKER (tests);
+    # off: no review (every file counts as clean). Unset falls back to "claude".
+    MODERATION_PROVIDER: Literal["claude", "fake", "off"] = "claude"
+    MODERATION_MODEL: str = "claude-opus-5-5"
+    MODERATION_EFFORT: Literal["low", "medium", "high", "xhigh", "max"] = "low"
+    MODERATION_WINDOW_CHARS: int = 24_000  # text per review call
+    MODERATION_MAX_WINDOWS: int = 20  # calls per file at most, spread over the whole file
+    MODERATION_TIMEOUT_S: float = 60.0
 
     # --- Embeddings (spec 002, ADR 0014). The dimension is fixed by the vector(1024) columns;
     # text-embedding-3 models are shortened to it by the API. Changing the model re-indexes

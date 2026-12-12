@@ -31,6 +31,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { useAuth } from "../auth/AuthProvider";
 import remarkGfm from "remark-gfm";
 import { StatusBadge } from "../components/DocumentStatus";
+import { useClassMaterialCount } from "../components/ClassMaterials";
 import { DocumentViewer, type CitedPassage, type ViewerDoc } from "../components/DocumentViewer";
 import { Alert, Spinner } from "../components/ui";
 import { ApiError, api } from "../lib/api";
@@ -265,7 +266,9 @@ export default function ChatPage() {
     }
   }
 
-  const noDocuments = docs.data?.total === 0;
+  // Class materials (spec 016) are searched too, so a student with none of their own can ask.
+  const classCount = useClassMaterialCount();
+  const noDocuments = docs.data?.total === 0 && classCount === 0;
   const docCount = docs.data?.total ?? null;
   const firstName = (user?.full_name || "").trim().split(/\s+/)[0] || null;
   const empty = messages.length === 0 && !loadingHistory;
@@ -305,7 +308,7 @@ export default function ChatPage() {
           <div className="text-center">
             <CloudUpload className="mx-auto size-8 text-brand-ink" aria-hidden />
             <p className="mt-2 font-semibold text-brand-ink">Drop to add it to your library</p>
-            <p className="text-sm text-ink-2">PDF, Markdown or plain text · up to {MAX_MB} MB</p>
+            <p className="text-sm text-ink-2">PDF, Word, Markdown or plain text · up to {MAX_MB} MB</p>
           </div>
         </div>
       )}
@@ -336,7 +339,14 @@ export default function ChatPage() {
           )}
           {loadError && <Alert>{loadError}</Alert>}
           {empty && !loadError && (
-            <EmptyState firstName={firstName} docCount={docCount} noDocuments={noDocuments} onPick={send} onUpload={pickFile} />
+            <EmptyState
+              firstName={firstName}
+              docCount={docCount}
+              classCount={classCount}
+              noDocuments={noDocuments}
+              onPick={send}
+              onUpload={pickFile}
+            />
           )}
           <div className="space-y-7">
             {messages.map((m) =>
@@ -393,15 +403,22 @@ export default function ChatPage() {
   );
 }
 
+function scopeLine(own: number | null, shared: number | null): string {
+  const parts = [own ? `${own} of your documents` : "", shared ? `${shared} class material${shared === 1 ? "" : "s"}` : ""].filter(Boolean);
+  return parts.length ? `Searching ${parts.join(" and ")}. ` : "";
+}
+
 function EmptyState({
   firstName,
   docCount,
+  classCount,
   noDocuments,
   onPick,
   onUpload,
 }: {
   firstName: string | null;
   docCount: number | null;
+  classCount: number | null;
   noDocuments: boolean;
   onPick: (q: string) => void;
   onUpload: () => void;
@@ -415,13 +432,13 @@ function EmptyState({
         {firstName ? `Hi ${firstName}, what are we studying?` : "What are we studying today?"}
       </h1>
       <p className="mt-3 max-w-xl text-ink-2">
-        {docCount ? `Searching all ${docCount} of your documents. ` : ""}
-        Answers come only from your notes, with sources you can check.
+        {scopeLine(docCount, classCount)}
+        Answers come only from your notes and class materials, with sources you can check.
       </p>
       {noDocuments ? (
         <div className="mt-8 rounded-3xl border border-line bg-canvas p-6">
           <h2 className="font-display text-xl font-semibold">Start with your notes</h2>
-          <p className="mt-1 text-sm text-ink-2">Upload a PDF, Markdown or text file. Once it shows Ready, ask anything about it.</p>
+          <p className="mt-1 text-sm text-ink-2">Upload a PDF, Word, Markdown or text file. Once it shows Ready, ask anything about it.</p>
           <div className="mt-5 flex flex-wrap items-center gap-3">
             <button
               type="button"

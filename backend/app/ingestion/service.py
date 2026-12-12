@@ -1,4 +1,5 @@
-"""Upload processing: parse, chunk, embed (through the cache), store (spec 002, ADR 0001).
+"""Upload processing: parse, chunk, review, embed (through the cache), store (spec 002,
+ADR 0001; review: spec 016, ADR 0021).
 
 Runs in the API process as a background task. Each step opens its own short transaction so
 that vectors already paid for are kept even if a later step fails. Every status change is
@@ -7,6 +8,10 @@ published to the owner's notification stream (spec 004), after it is committed.
 A document can be replaced or deleted while it is being processed (spec 005). The run then
 finishes as "superseded": it stores nothing and reports nothing, because the result would
 describe a file that no longer exists. The vectors it already cached are kept.
+
+The review runs before anything is embedded. A flagged file, or one the reviewer couldn't check,
+is held as `pending_verification` with no chunks, and every admin is told. An admin's approval
+re-queues it and the review is skipped.
 """
 
 import asyncio
@@ -19,15 +24,37 @@ from pathlib import Path
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import settings
-from app.db.models import Chunk, Document, DocumentStatus, LlmUsage, UsageKind
+from app.db.models import (
+    Chunk,
+    Document,
+    DocumentStatus,
+    LlmUsage,
+    ReviewDecision,
+    UsageKind,
+    User,
+)
 from app.db.repositories.documents import DocumentRepository
 from app.db.repositories.embedding_cache import EmbeddingCacheRepository
+from app.db.repositories.schools import SchoolRepository
 from app.db.repositories.usage import UsageRepository
+from app.db.repositories.users import UserRepository
 from app.db.session import SessionFactory
 from app.ingestion.chunker import ChunkDraft, chunk_document
 from app.ingestion.parsers import NoTextError, UnsupportedFileError, parse
 from app.llm.embeddings import Embedder, EmbeddingError
-from app.notifications.service import Notifier, document_event, get_notifier
+from app.llm.moderation import (
+    ModerationError,
+    Moderator,
+    get_moderator,
+    review_windows,
+)
+from app.notifications.service import (
+    Notifier,
+    document_event,
+    get_notifier,
+    publish_many,
+    review_flagged_event,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -50,10 +77,12 @@ class IngestionService:
         embedder: Embedder,
         session_factory: async_sessionmaker[AsyncSession] | None = None,
         notifier: Notifier | None = None,
+        moderator: Moderator | None = None,
     ):
         self.embedder = embedder
         self.session_factory = session_factory or SessionFactory
         self.notifier = notifier or get_notifier()
+        self.moderator = moderator or get_moderator()
 
     def schedule(self, document_id: uuid.UUID) -> None:
         """Start processing without waiting (used at startup for AC-18 recovery)."""
@@ -70,8 +99,14 @@ class IngestionService:
                 if document is None:
                     return
                 drafts = await self._parse_and_chunk(document)
+                review: dict[str, object] | None = None
+                if document.review_decision != ReviewDecision.approved.value:
+                    review = await self._review(document, drafts)
+                    if review.get("flagged"):
+                        await self._hold(document, review)
+                        return
                 vectors = await self._embed(document, drafts)
-                await self._store(document, drafts, vectors)
+                await self._store(document, drafts, vectors, review)
                 logger.info(
                     "document indexed",
                     extra={
@@ -169,13 +204,130 @@ class IngestionService:
         )
         return [cached[h] for h in hashes]
 
+    async def _review(self, document: Document, drafts: list[ChunkDraft]) -> dict[str, object]:
+        """Check the text window by window; stop at the first flag. A failure to check counts
+        as flagged (fail closed, AC-22). Each call's tokens are recorded."""
+        windows = review_windows(
+            [d.content for d in drafts],
+            settings.MODERATION_WINDOW_CHARS,
+            settings.MODERATION_MAX_WINDOWS,
+        )
+        checked = 0
+        for window in windows:
+            try:
+                result = await self.moderator.check(window)
+            except ModerationError as exc:
+                logger.warning(
+                    "content review unavailable",
+                    extra={"document_id": str(document.id), "error": str(exc)[:200]},
+                )
+                return {
+                    "flagged": True,
+                    "unavailable": True,
+                    "categories": [],
+                    "reason": "Automatic check unavailable",
+                    "model": self.moderator.model,
+                    "windows": len(windows),
+                    "checked": checked,
+                }
+            checked += 1
+            if self.moderator.provider != "none":
+                async with self.session_factory() as session, session.begin():
+                    await UsageRepository(session).record(
+                        LlmUsage(
+                            user_id=document.owner_id,
+                            document_id=document.id,
+                            kind=UsageKind.moderation.value,
+                            provider=self.moderator.provider,
+                            model=result.model or self.moderator.model,
+                            input_tokens=result.input_tokens,
+                            output_tokens=result.output_tokens,
+                            duration_ms=result.duration_ms,
+                            request_id=result.request_id,
+                        )
+                    )
+            if result.flagged:
+                return {
+                    "flagged": True,
+                    "categories": result.categories,
+                    "reason": result.reason or "Flagged by the automatic check.",
+                    "model": result.model,
+                    "windows": len(windows),
+                    "checked": checked,
+                }
+        return {
+            "flagged": False,
+            "categories": [],
+            "reason": None,
+            "model": self.moderator.model,
+            "windows": len(windows),
+            "checked": checked,
+        }
+
+    async def _hold(self, document: Document, review: dict[str, object]) -> None:
+        """Keep a flagged file out of search: no chunks, status pending_verification (AC-20),
+        then tell the uploader and every admin (AC-21)."""
+        async with self.session_factory() as session, session.begin():
+            repo = DocumentRepository(session)
+            if await repo.lock_content_hash(document.id) != document.content_hash:
+                raise SupersededError
+            await repo.delete_chunks(document.id)
+            await repo.hold_for_review(document.id, review)
+            uploader = await session.get(User, document.owner_id)
+            school_name: str | None = None
+            label: str | None = None
+            if document.class_id is not None:
+                school_class = await SchoolRepository(session).get_class(document.class_id)
+                if school_class is not None:
+                    school_name = school_class.school.name
+                    label = school_class.grade_level.name
+            elif uploader is not None and uploader.school_id is not None:
+                school = await SchoolRepository(session).get_school(uploader.school_id)
+                school_name = school.name if school else None
+            admins = await UserRepository(session).admin_ids()
+        logger.info(
+            "document held for review",
+            extra={
+                "document_id": str(document.id),
+                "categories": review.get("categories"),
+                "unavailable": bool(review.get("unavailable")),
+            },
+        )
+        await self.notifier.publish(
+            document.owner_id,
+            document_event(
+                document_id=document.id,
+                filename=document.filename,
+                status=DocumentStatus.pending_verification.value,
+            ),
+        )
+        categories = review.get("categories")
+        await publish_many(
+            self.notifier,
+            admins,
+            review_flagged_event(
+                document_id=document.id,
+                filename=document.filename,
+                uploader_email=uploader.email if uploader else "",
+                school=school_name,
+                class_label=label,
+                categories=[str(c) for c in categories] if isinstance(categories, list) else [],
+                reason=str(review.get("reason") or ""),
+            ),
+        )
+
     async def _store(
-        self, document: Document, drafts: list[ChunkDraft], vectors: list[list[float]]
+        self,
+        document: Document,
+        drafts: list[ChunkDraft],
+        vectors: list[list[float]],
+        review: dict[str, object] | None = None,
     ) -> None:
         chunks = [
             Chunk(
                 document_id=document.id,
                 owner_id=document.owner_id,
+                class_id=document.class_id,
                 chunk_index=d.chunk_index,
                 title=d.title,
                 heading_path=d.heading_path,
@@ -198,6 +350,8 @@ class IngestionService:
                 raise SupersededError
             await repo.replace_chunks(document.id, chunks)
             await repo.set_status(document.id, DocumentStatus.indexed, title=drafts[0].title)
+            if review is not None:
+                await repo.set_review(document.id, review)
         await self.notifier.publish(
             document.owner_id,
             document_event(

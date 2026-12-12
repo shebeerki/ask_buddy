@@ -23,6 +23,9 @@ Loaded when working in `backend/`. Root rules in `../CLAUDE.md` still apply.
 | `app/db/` | SQLAlchemy models, session, repositories (all SQL lives here) |
 | `app/guardrails/` | Input and output checks |
 | `app/observability/` | Logging, tracing |
+| `app/access.py` | Who may search, read and change what: `search_scope`, `can_manage_class` (spec 016) |
+| `app/accounts/`, `app/schools/`, `app/materials/`, `app/review/` | Services for sign-up and approvals, schools, class batches, admin review decisions |
+| `app/cli.py` | Admin tasks outside the API (`python -m app.cli create-admin`) |
 | `app/config.py` | `pydantic-settings` `Settings`; read config only through it |
 | `app/dependencies.py` | FastAPI dependencies (session, settings, services) |
 
@@ -38,6 +41,9 @@ Loaded when working in `backend/`. Root rules in `../CLAUDE.md` still apply.
 - Both search indexes on `chunks` are declared on the model (`app/db/models/chunk.py`). Autogenerate handles the HNSW index; the BM25 index is skipped in `migrations/env.py` and created in migrations with `op.execute(CHUNKS_BM25_INDEX_DDL)` (ADR 0002).
 
 - Every query on user data takes the owner (`owner_id` / `user_id`) as a parameter (ADR 0003).
+  Searches and document reads take a `SearchScope` (owner plus the user's classes, ADR 0020).
+- Routes use `ApprovedUser`, `TeacherUser` or `AdminUser`; only `/auth/*` uses `CurrentUser`
+  (pending and rejected accounts can sign in but nothing else, ADR 0019).
 - Streaming endpoints open their own sessions with `SessionFactory()`; the request session is
   committed before streaming starts (`app/api/routes/chat.py`).
 

@@ -11,6 +11,7 @@ import anthropic
 import anyio
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.access import search_scope_for
 from app.chat.prompt import (
     NO_DOCUMENTS_REPLY,
     NOTHING_FOUND_REPLY,
@@ -80,7 +81,9 @@ class ChatService:
                 title = session_title(question)
                 await repo.rename_session(chat, title)
             await repo.touch_session(session_id)
-            documents = await DocumentRepository(session).status_counts(user_id)
+            # Own uploads plus the user's classes' materials (spec 016, ADR 0020).
+            scope = await search_scope_for(session, user_id)
+            documents = await DocumentRepository(session).status_counts(scope)
         yield ChatEvent(
             "user_message", {"id": user_message.id, "session_id": str(session_id), "title": title}
         )
@@ -97,9 +100,9 @@ class ChatService:
                 yield event
             return
 
-        # 2. Hybrid retrieval over this user's documents only.
+        # 2. Hybrid retrieval over what this user may search, filtered in SQL.
         try:
-            retrieval = await self.retriever.retrieve(user_id, retrieval_query(history, question))
+            retrieval = await self.retriever.retrieve(scope, retrieval_query(history, question))
         except EmbeddingError:
             logger.exception("query embedding failed", extra={"session_id": str(session_id)})
             yield ChatEvent("error", {"detail": "Search is unavailable right now. Try again."})

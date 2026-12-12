@@ -29,9 +29,33 @@ export interface DocumentDeletedEvent {
   filename: string;
 }
 
+/** To approvers: someone signed up (spec 016 AC-5). */
+export interface AccountPendingEvent {
+  kind: "account.pending";
+  user_id: string;
+  email: string;
+  full_name: string | null;
+  role: "teacher" | "student";
+  class: string | null;
+}
+
+/** To admins: an upload was held by the content review (spec 016 AC-21). */
+export interface ReviewFlaggedEvent {
+  kind: "review.flagged";
+  document_id: string;
+  filename: string;
+  uploader: string;
+  school: string | null;
+  class: string | null;
+  categories: string[];
+  reason: string;
+}
+
+type ServerEvent = DocumentStatusEvent | DocumentDeletedEvent | AccountPendingEvent | ReviewFlaggedEvent;
+
 type ServerMessage =
   | { type: "ready"; last_id: string }
-  | { type: "notification"; id: string; event: DocumentStatusEvent | DocumentDeletedEvent }
+  | { type: "notification"; id: string; event: ServerEvent }
   | { type: "ping" };
 
 const LiveContext = createContext<LiveStatus>("offline");
@@ -89,6 +113,24 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
           if (message.event.kind === "document.status") applyDocumentEvent(queryClient, message.event, toast);
           // Deleted here or in another tab: drop the row everywhere (no toast, the action was the user's).
           else if (message.event.kind === "document.deleted") removeDocument(queryClient, message.event.document_id);
+          else if (message.event.kind === "account.pending") {
+            const e = message.event;
+            void queryClient.invalidateQueries({ queryKey: e.role === "teacher" ? ["admin", "users"] : ["classes"] });
+            void queryClient.invalidateQueries({ queryKey: ["admin", "users"] });
+            toast({
+              tone: "info",
+              title: `${e.full_name || e.email} is waiting for approval`,
+              body: e.role === "teacher" ? "New teacher account." : `New student${e.class ? ` in ${e.class}` : ""}.`,
+            });
+          } else if (message.event.kind === "review.flagged") {
+            const e = message.event;
+            void queryClient.invalidateQueries({ queryKey: ["admin"] });
+            toast({
+              tone: "error",
+              title: `“${e.filename}” is held for review`,
+              body: `${e.reason} Uploaded by ${e.uploader}${e.school ? `, ${e.school}` : ""}.`,
+            });
+          }
         }
       };
       socket.onclose = (e) => {
@@ -147,13 +189,19 @@ function applyDocumentEvent(
         }
       : old,
   );
-  if (event.status === "indexed" || event.status === "failed") {
+  if (event.status !== "pending" && event.status !== "processing") {
     void queryClient.invalidateQueries({ queryKey: ["documents"] }); // counts, timestamps
+    void queryClient.invalidateQueries({ queryKey: ["classes"] }); // batch counts
+    void queryClient.invalidateQueries({ queryKey: ["class-documents"] });
   }
   if (event.status === "indexed") {
     toast({ tone: "success", title: `“${event.filename}” is ready`, body: `${event.chunk_count} passages indexed. You can ask about it now.` });
   } else if (event.status === "failed") {
     toast({ tone: "error", title: `“${event.filename}” couldn't be processed`, body: event.error ?? undefined });
+  } else if (event.status === "pending_verification") {
+    toast({ tone: "info", title: `“${event.filename}” is waiting for verification`, body: "An administrator checks it before it can be searched." });
+  } else if (event.status === "rejected") {
+    toast({ tone: "error", title: `“${event.filename}” was not approved`, body: event.error ?? undefined });
   }
 }
 

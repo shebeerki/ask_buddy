@@ -3,19 +3,22 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 from enum import StrEnum
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import (
     BigInteger,
     CheckConstraint,
+    DateTime,
     ForeignKey,
     Index,
+    Integer,
     Text,
     UniqueConstraint,
     text,
 )
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.models.base import Base, TimestampMixin
@@ -30,6 +33,14 @@ class DocumentStatus(StrEnum):
     processing = "processing"
     indexed = "indexed"
     failed = "failed"
+    # Held by the content review (spec 016, ADR 0021): no chunks until an admin approves.
+    pending_verification = "pending_verification"
+    rejected = "rejected"  # an admin decided it is unsuitable
+
+
+class ReviewDecision(StrEnum):
+    approved = "approved"
+    rejected = "rejected"
 
 
 _STATUS_VALUES = ", ".join(f"'{s.value}'" for s in DocumentStatus)
@@ -40,12 +51,30 @@ class Document(TimestampMixin, Base):
     __table_args__ = (
         CheckConstraint("size_bytes > 0", name="size_positive"),
         CheckConstraint(f"status IN ({_STATUS_VALUES})", name="status_valid"),
-        # Duplicate check (AC-17) is per user: two users may upload the same file.
-        UniqueConstraint("owner_id", "content_hash"),
+        CheckConstraint(
+            "review_decision IS NULL OR review_decision IN ('approved', 'rejected')",
+            name="review_decision_valid",
+        ),
+        # Duplicate check (spec 002 AC-17) is per user and class: two users may upload the same
+        # file, and a teacher may give one file to two classes (ADR 0020).
+        UniqueConstraint(
+            "owner_id",
+            "class_id",
+            "content_hash",
+            name="uq_documents_owner_id_class_id_content_hash",
+            postgresql_nulls_not_distinct=True,
+        ),
         # "My documents, newest first". Also serves lookups by owner_id.
         Index("ix_documents_owner_id_created_at", "owner_id", text("created_at DESC")),
         # Startup recovery (AC-18) looks for documents left in 'processing'.
         Index("ix_documents_status", "status"),
+        # Admin resources page (spec 016 AC-24): newest first, optionally within a status.
+        Index("ix_documents_created_at_id", text("created_at DESC"), text("id DESC")),
+        Index(
+            "ix_documents_status_created_at_id", "status", text("created_at DESC"), text("id DESC")
+        ),
+        Index("ix_documents_class_id_status", "class_id", "status"),
+        Index("ix_documents_batch_id", "batch_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -63,8 +92,24 @@ class Document(TimestampMixin, Base):
     access_level: Mapped[str] = mapped_column(Text, server_default="all")
     status: Mapped[str] = mapped_column(Text, server_default=DocumentStatus.pending.value)
     error: Mapped[str | None] = mapped_column(Text)
+    # Class materials (spec 016): searched by the class's students and teachers (ADR 0020).
+    class_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("school_classes.id", ondelete="RESTRICT")
+    )
+    batch_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("upload_batches.id", ondelete="SET NULL")
+    )
+    batch_position: Mapped[int | None] = mapped_column(Integer)
+    # Content review (ADR 0021): what the check found, and an admin's decision on a held file.
+    review: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    review_decision: Mapped[str | None] = mapped_column(Text)
+    reviewed_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    review_note: Mapped[str | None] = mapped_column(Text)
 
-    owner: Mapped[User] = relationship(back_populates="documents")
+    owner: Mapped[User] = relationship(back_populates="documents", foreign_keys=[owner_id])
     chunks: Mapped[list[Chunk]] = relationship(
         back_populates="document",
         cascade="all, delete-orphan",

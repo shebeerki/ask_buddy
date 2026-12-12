@@ -15,7 +15,23 @@ import pgvector.sqlalchemy  # noqa: F401  (renders Vector columns)
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
-from app.db.models.chunk import BM25_INDEX_NAME, CHUNKS_BM25_INDEX_DDL
+# The BM25 index as it was at this revision. Frozen here: the model's DDL changes in later
+# revisions (0002 adds class_id), and a migration must keep building the schema of its own time.
+BM25_INDEX_NAME = "chunks_search_idx"
+_ENGLISH = "pdb.unicode_words('stemmer=english')"
+CHUNKS_BM25_INDEX_DDL = f"""
+CREATE INDEX {BM25_INDEX_NAME} ON chunks USING bm25 (
+    id,
+    (title::{_ENGLISH}),
+    (heading_path::{_ENGLISH}),
+    (content::{_ENGLISH}),
+    (doc_type::pdb.literal),
+    (access_level::pdb.literal),
+    is_current,
+    document_id,
+    owner_id
+)
+"""
 
 # revision identifiers, used by Alembic.
 revision: str = '0001'

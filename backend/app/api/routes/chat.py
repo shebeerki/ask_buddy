@@ -26,7 +26,7 @@ from app.db.models import ChatSession
 from app.db.repositories.chat import ChatRepository
 from app.db.repositories.usage import UsageRepository
 from app.db.session import SessionFactory
-from app.dependencies import CurrentUser, SessionDep
+from app.dependencies import ApprovedUser, SessionDep
 from app.llm.chat import get_chat_model
 from app.llm.embeddings import get_embedder
 
@@ -34,7 +34,7 @@ router = APIRouter(tags=["chat"])
 
 
 async def owned_session(
-    session_id: uuid.UUID, user: CurrentUser, session: SessionDep
+    session_id: uuid.UUID, user: ApprovedUser, session: SessionDep
 ) -> ChatSession:
     chat = await ChatRepository(session).get_session(user.id, session_id)
     if chat is None:
@@ -50,7 +50,7 @@ OwnedSession = Annotated[ChatSession, Depends(owned_session)]
 
 @router.get("/chat/sessions")
 async def list_sessions(
-    user: CurrentUser,
+    user: ApprovedUser,
     session: SessionDep,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
@@ -61,7 +61,7 @@ async def list_sessions(
 
 @router.post("/chat/sessions", status_code=status.HTTP_201_CREATED)
 async def create_session(
-    body: ChatSessionCreate, user: CurrentUser, session: SessionDep
+    body: ChatSessionCreate, user: ApprovedUser, session: SessionDep
 ) -> ChatSessionOut:
     chat = await ChatRepository(session).create_session(user.id, body.title or "New chat")
     await session.commit()
@@ -95,7 +95,9 @@ async def rename_session(
 @router.delete(
     "/chat/sessions/{session_id}", status_code=status.HTTP_204_NO_CONTENT, responses={404: {}}
 )
-async def delete_session(session_id: uuid.UUID, user: CurrentUser, session: SessionDep) -> Response:
+async def delete_session(
+    session_id: uuid.UUID, user: ApprovedUser, session: SessionDep
+) -> Response:
     deleted = await ChatRepository(session).delete_session(user.id, session_id)
     if not deleted:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Chat not found.")
@@ -109,7 +111,7 @@ async def delete_session(session_id: uuid.UUID, user: CurrentUser, session: Sess
     responses={404: {}},
 )
 async def send_message(
-    body: ChatMessageIn, chat: OwnedSession, user: CurrentUser, session_id: uuid.UUID
+    body: ChatMessageIn, chat: OwnedSession, user: ApprovedUser, session_id: uuid.UUID
 ) -> AsyncIterable[ServerSentEvent]:
     """Events: `user_message`, `sources`, `delta` (repeated), then `done` or `error`."""
     service = ChatService(get_embedder(), get_chat_model(), SessionFactory)
@@ -118,7 +120,7 @@ async def send_message(
 
 
 @router.get("/usage")
-async def usage_totals(user: CurrentUser, session: SessionDep) -> list[UsageTotalOut]:
+async def usage_totals(user: ApprovedUser, session: SessionDep) -> list[UsageTotalOut]:
     """The signed-in user's token usage, per kind of call and model."""
     totals = await UsageRepository(session).totals(user.id)
     return [UsageTotalOut(**t.__dict__) for t in totals]

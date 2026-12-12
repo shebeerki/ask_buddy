@@ -33,7 +33,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.models.base import EMBEDDING_DIM, Base, CreatedAtMixin
@@ -65,7 +65,8 @@ CREATE INDEX {BM25_INDEX_NAME} ON chunks USING bm25 (
     (access_level::pdb.literal),
     is_current,
     document_id,
-    owner_id
+    owner_id,
+    class_id
 )
 """
 
@@ -88,6 +89,7 @@ class Chunk(CreatedAtMixin, Base):
             "is_current",
             "document_id",
             "owner_id",
+            "class_id",
             postgresql_using="bm25",
         ),
         # Vector search: full precision, cosine distance. Query with
@@ -100,12 +102,15 @@ class Chunk(CreatedAtMixin, Base):
             postgresql_ops={"embedding": "vector_cosine_ops"},
         ),
         Index("ix_chunks_owner_id", "owner_id"),
+        Index("ix_chunks_class_id", "class_id"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
     document_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"))
     # Copied from documents.owner_id; every search filters on it (ADR 0003).
     owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    # Copied from documents.class_id: class materials are searched by the class (ADR 0020).
+    class_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     chunk_index: Mapped[int] = mapped_column(Integer)
     title: Mapped[str] = mapped_column(Text)
     heading_path: Mapped[str] = mapped_column(Text, server_default="")

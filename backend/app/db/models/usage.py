@@ -15,6 +15,7 @@ class UsageKind(StrEnum):
     chat = "chat"  # Claude answer
     embed_query = "embed_query"  # embedding the user's question
     embed_document = "embed_document"  # embedding chunks during ingestion
+    moderation = "moderation"  # content review of an upload (spec 016, ADR 0021)
 
 
 _KINDS = ", ".join(f"'{k.value}'" for k in UsageKind)

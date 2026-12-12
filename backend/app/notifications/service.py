@@ -191,3 +191,48 @@ def document_event(
 
 def document_deleted_event(*, document_id: uuid.UUID, filename: str) -> Event:
     return {"kind": "document.deleted", "document_id": str(document_id), "filename": filename}
+
+
+# --- Spec 016: approvals and content review
+
+
+def account_pending_event(
+    *, user_id: uuid.UUID, email: str, full_name: str | None, role: str, class_label: str | None
+) -> Event:
+    """To the people who can approve a new account (AC-5)."""
+    return {
+        "kind": "account.pending",
+        "user_id": str(user_id),
+        "email": email,
+        "full_name": full_name,
+        "role": role,
+        "class": class_label,
+    }
+
+
+def review_flagged_event(
+    *,
+    document_id: uuid.UUID,
+    filename: str,
+    uploader_email: str,
+    school: str | None,
+    class_label: str | None,
+    categories: list[str],
+    reason: str,
+) -> Event:
+    """To every admin when an upload is held for review (AC-21)."""
+    return {
+        "kind": "review.flagged",
+        "document_id": str(document_id),
+        "filename": filename,
+        "uploader": uploader_email,
+        "school": school,
+        "class": class_label,
+        "categories": categories,
+        "reason": reason,
+    }
+
+
+async def publish_many(notifier: Notifier, user_ids: list[uuid.UUID], event: Event) -> None:
+    for user_id in user_ids:
+        await notifier.publish(user_id, event)

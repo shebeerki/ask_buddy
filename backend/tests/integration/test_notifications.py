@@ -17,6 +17,7 @@ from app.db.session import SessionFactory
 from app.main import app
 from app.notifications import service
 from app.notifications.service import RedisNotifier, document_event, stream_key
+from tests.integration import support
 
 ORIGIN = {"origin": "http://localhost:5173"}
 
@@ -73,8 +74,13 @@ def emails(api: TestClient) -> Iterator[list[str]]:
 def signup(api: TestClient, emails: list[str]) -> str:
     email = f"ws-{uuid.uuid4().hex[:10]}@example.com"
     emails.append(email)
-    response = api.post("/api/v1/auth/signup", json={"email": email, "password": "s3cret-pass"})
+    response = api.post(
+        "/api/v1/auth/signup",
+        json={"email": email, "password": "s3cret-pass", **support.profile()},
+    )
     assert response.status_code == 201, response.text
+    assert api.portal is not None
+    api.portal.call(support.set_status, email)
     return str(response.json()["access_token"])
 
 

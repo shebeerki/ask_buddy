@@ -1,7 +1,7 @@
 // Upload rules shared by the Library and the chat (spec 013). The server checks them again.
 
 export const MAX_MB = 20;
-export const ALLOWED = [".pdf", ".md", ".txt"];
+export const ALLOWED = [".pdf", ".docx", ".md", ".txt"];
 
 /** A reason the file can't be uploaded, or null. Saves a pointless upload (spec 002 AC-9). */
 export function checkFile(file: File): string | null {

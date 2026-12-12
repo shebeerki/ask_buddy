@@ -3,17 +3,79 @@
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import ColumnElement, and_, delete, false, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import Chunk, Document, DocumentStatus
+from app.db.models import (
+    Chunk,
+    Document,
+    DocumentStatus,
+    GradeLevel,
+    School,
+    SchoolClass,
+    UploadBatch,
+    User,
+)
+from app.db.repositories.pagination import after_key
+from app.db.repositories.search import SearchScope
+
+
+def readable(scope: SearchScope) -> ColumnElement[bool]:
+    """Documents a scope may open: its own, and its classes' ready materials (ADR 0020)."""
+    class_docs = (
+        and_(
+            Document.class_id.in_(scope.class_ids),
+            Document.status == DocumentStatus.indexed.value,
+        )
+        if scope.class_ids
+        else false()
+    )
+    return or_(Document.owner_id == scope.owner_id, class_docs)
 
 
 @dataclass(frozen=True)
 class DocumentWithCount:
     document: Document
     chunk_count: int
+
+
+# The admin page's status filter (spec 016 AC-24) in terms of document statuses.
+RESOURCE_STATUS = {
+    "pending_verification": [DocumentStatus.pending_verification.value],
+    "successful": [DocumentStatus.indexed.value],
+    "rejected": [DocumentStatus.rejected.value],
+    "failed": [DocumentStatus.failed.value],
+    "processing": [DocumentStatus.pending.value, DocumentStatus.processing.value],
+}
+
+
+@dataclass(frozen=True)
+class ResourceFilters:
+    status: str | None = None  # a RESOURCE_STATUS key
+    uploader: str | None = None  # email contains
+    school_id: uuid.UUID | None = None
+    class_id: uuid.UUID | None = None
+    date_from: date | None = None
+    date_to: date | None = None  # inclusive
+    q: str | None = None  # file name or title contains
+
+
+@dataclass(frozen=True)
+class ResourceRow:
+    document: Document
+    chunk_count: int
+    uploader_email: str
+    uploader_role: str
+    school_name: str | None
+    class_name: str | None
+    batch_name: str | None
+
+
+def _like(text: str) -> str:
+    escaped = text.strip().lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
 
 
 class DocumentRepository:
@@ -32,6 +94,19 @@ class DocumentRepository:
     async def get_owned(self, owner_id: uuid.UUID, document_id: uuid.UUID) -> Document | None:
         result = await self.session.execute(
             select(Document).where(Document.id == document_id, Document.owner_id == owner_id)
+        )
+        return result.scalar_one_or_none()
+
+    async def get_readable(self, scope: SearchScope, document_id: uuid.UUID) -> Document | None:
+        result = await self.session.execute(
+            select(Document).where(Document.id == document_id, readable(scope))
+        )
+        return result.scalar_one_or_none()
+
+    async def lock(self, document_id: uuid.UUID) -> Document | None:
+        """Row-locked until the transaction ends; the caller checks permission."""
+        result = await self.session.execute(
+            select(Document).where(Document.id == document_id).with_for_update()
         )
         return result.scalar_one_or_none()
 
@@ -58,19 +133,28 @@ class DocumentRepository:
     async def delete_chunks(self, document_id: uuid.UUID) -> None:
         await self.session.execute(delete(Chunk).where(Chunk.document_id == document_id))
 
-    async def status_counts(self, owner_id: uuid.UUID) -> dict[str, int]:
-        """How many of the owner's documents are in each status."""
+    async def status_counts(self, scope: SearchScope) -> dict[str, int]:
+        """How many documents the scope searches are in each status: the user's own and their
+        classes' materials."""
+        in_scope = or_(
+            Document.owner_id == scope.owner_id,
+            Document.class_id.in_(scope.class_ids) if scope.class_ids else false(),
+        )
         rows = await self.session.execute(
-            select(Document.status, func.count())
-            .where(Document.owner_id == owner_id)
-            .group_by(Document.status)
+            select(Document.status, func.count()).where(in_scope).group_by(Document.status)
         )
         return {str(status): int(count) for status, count in rows.all()}
 
-    async def get_by_hash(self, owner_id: uuid.UUID, content_hash: str) -> Document | None:
+    async def get_by_hash(
+        self, owner_id: uuid.UUID, content_hash: str, class_id: uuid.UUID | None = None
+    ) -> Document | None:
+        """The same file from the same owner, for the same class (or personal when None)."""
+        same_class = (
+            Document.class_id.is_(None) if class_id is None else Document.class_id == class_id
+        )
         result = await self.session.execute(
             select(Document).where(
-                Document.owner_id == owner_id, Document.content_hash == content_hash
+                Document.owner_id == owner_id, Document.content_hash == content_hash, same_class
             )
         )
         return result.scalar_one_or_none()
@@ -91,18 +175,47 @@ class DocumentRepository:
             .correlate(Document)
             .scalar_subquery()
         )
+        # Personal uploads only: class materials are listed per class.
+        mine = and_(Document.owner_id == owner_id, Document.class_id.is_(None))
         rows = await self.session.execute(
             select(Document, counts)
-            .where(Document.owner_id == owner_id)
+            .where(mine)
             .order_by(Document.created_at.desc())
             .limit(limit)
             .offset(offset)
         )
-        total = await self.session.execute(
-            select(func.count()).select_from(Document).where(Document.owner_id == owner_id)
-        )
+        total = await self.session.execute(select(func.count()).select_from(Document).where(mine))
         items = [DocumentWithCount(doc, int(count)) for doc, count in rows.all()]
         return items, int(total.scalar_one())
+
+    async def class_page(
+        self,
+        class_id: uuid.UUID,
+        after: tuple[object, ...] | None,
+        limit: int,
+        *,
+        ready_only: bool,
+    ) -> tuple[list[DocumentWithCount], int]:
+        """A class's materials, newest first."""
+        where: list[ColumnElement[bool]] = [Document.class_id == class_id]
+        if ready_only:
+            where.append(Document.status == DocumentStatus.indexed.value)
+        stmt = select(Document, _chunk_count()).where(*where)
+        if (cond := after_key([Document.created_at, Document.id], after)) is not None:
+            stmt = stmt.where(cond)
+        rows = await self.session.execute(
+            stmt.order_by(Document.created_at.desc(), Document.id.desc()).limit(limit)
+        )
+        total = await self.session.execute(select(func.count()).select_from(Document).where(*where))
+        return [DocumentWithCount(d, int(n)) for d, n in rows.all()], int(total.scalar_one())
+
+    async def batch_documents(self, batch_id: uuid.UUID) -> list[DocumentWithCount]:
+        rows = await self.session.execute(
+            select(Document, _chunk_count())
+            .where(Document.batch_id == batch_id)
+            .order_by(Document.batch_position, Document.created_at)
+        )
+        return [DocumentWithCount(d, int(n)) for d, n in rows.all()]
 
     async def set_status(
         self,
@@ -117,6 +230,18 @@ class DocumentRepository:
             values["title"] = title
         await self.session.execute(
             update(Document).where(Document.id == document_id).values(**values)
+        )
+
+    async def hold_for_review(self, document_id: uuid.UUID, review: dict[str, object]) -> None:
+        await self.session.execute(
+            update(Document)
+            .where(Document.id == document_id)
+            .values(status=DocumentStatus.pending_verification.value, error=None, review=review)
+        )
+
+    async def set_review(self, document_id: uuid.UUID, review: dict[str, object]) -> None:
+        await self.session.execute(
+            update(Document).where(Document.id == document_id).values(review=review)
         )
 
     async def replace_chunks(self, document_id: uuid.UUID, chunks: Sequence[Chunk]) -> None:
@@ -155,3 +280,100 @@ class DocumentRepository:
             select(Document.id).where(Document.status == DocumentStatus.pending.value)
         )
         return list({*reset, *pending.scalars().all()})
+
+
+def _chunk_count() -> ColumnElement[int]:
+    return (
+        select(func.count())
+        .select_from(Chunk)
+        .where(Chunk.document_id == Document.id)
+        .correlate(Document)
+        .scalar_subquery()
+    )
+
+
+class ResourceRepository:
+    """Every document in the portal, for admins (spec 016 AC-24). Never used for students."""
+
+    def __init__(self, session: AsyncSession):
+        self.session = session
+
+    def _base(self, f: ResourceFilters, *, with_status: bool = True):  # type: ignore[no-untyped-def]  # a Select over several entities
+        school_id = func.coalesce(SchoolClass.school_id, User.school_id)
+        stmt = (
+            select(
+                Document,
+                _chunk_count(),
+                User.email,
+                User.role,
+                School.name,
+                GradeLevel.name,
+                UploadBatch.name,
+            )
+            .join(User, User.id == Document.owner_id)
+            .outerjoin(SchoolClass, SchoolClass.id == Document.class_id)
+            .outerjoin(GradeLevel, GradeLevel.id == SchoolClass.grade_level_id)
+            .outerjoin(School, School.id == school_id)
+            .outerjoin(UploadBatch, UploadBatch.id == Document.batch_id)
+        )
+        where: list[ColumnElement[bool]] = []
+        if with_status and f.status:
+            where.append(Document.status.in_(RESOURCE_STATUS[f.status]))
+        if f.uploader and f.uploader.strip():
+            where.append(User.email.like(_like(f.uploader), escape="\\"))
+        if f.school_id:
+            where.append(school_id == f.school_id)
+        if f.class_id:
+            where.append(Document.class_id == f.class_id)
+        if f.date_from:
+            where.append(Document.created_at >= datetime.combine(f.date_from, time.min))
+        if f.date_to:
+            next_day = datetime.combine(f.date_to + timedelta(days=1), time.min)
+            where.append(Document.created_at < next_day)
+        if f.q and f.q.strip():
+            pattern = _like(f.q)
+            where.append(
+                or_(
+                    func.lower(Document.filename).like(pattern, escape="\\"),
+                    func.lower(func.coalesce(Document.title, "")).like(pattern, escape="\\"),
+                )
+            )
+        return stmt.where(*where), where
+
+    async def page(
+        self, f: ResourceFilters, after: tuple[object, ...] | None, limit: int
+    ) -> tuple[list[ResourceRow], int]:
+        stmt, _ = self._base(f)
+        if (cond := after_key([Document.created_at, Document.id], after)) is not None:
+            stmt = stmt.where(cond)
+        rows = await self.session.execute(
+            stmt.order_by(Document.created_at.desc(), Document.id.desc()).limit(limit)
+        )
+        items = [
+            ResourceRow(doc, int(n), email, role, school, grade, batch)
+            for doc, n, email, role, school, grade, batch in rows.all()
+        ]
+        count_stmt, _ = self._base(f)
+        total = await self.session.execute(
+            select(func.count()).select_from(count_stmt.with_only_columns(Document.id).subquery())
+        )
+        return items, int(total.scalar_one())
+
+    async def summary(self, f: ResourceFilters) -> dict[str, int]:
+        """Count per page status, for the same filters except status."""
+        stmt, _ = self._base(f, with_status=False)
+        sub = stmt.with_only_columns(Document.status).subquery()
+        rows = await self.session.execute(select(sub.c.status, func.count()).group_by(sub.c.status))
+        by_status = {str(status): int(n) for status, n in rows.all()}
+        return {
+            key: sum(by_status.get(s, 0) for s in statuses)
+            for key, statuses in RESOURCE_STATUS.items()
+        }
+
+    async def get(self, document_id: uuid.UUID) -> ResourceRow | None:
+        stmt, _ = self._base(ResourceFilters())
+        row = (await self.session.execute(stmt.where(Document.id == document_id))).first()
+        if row is None:
+            return None
+        doc, n, email, role, school, grade, batch = row
+        return ResourceRow(doc, int(n), email, role, school, grade, batch)

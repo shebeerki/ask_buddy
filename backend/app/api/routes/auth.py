@@ -11,11 +11,21 @@ from fastapi import APIRouter, Cookie, HTTPException, Query, status
 from fastapi.responses import RedirectResponse
 from sqlalchemy.exc import IntegrityError
 
-from app.api.schemas.auth import LoginIn, ProvidersOut, SignupIn, TokenOut, UserOut
+from app.accounts.service import AccountError, AccountService
+from app.api.schemas.auth import (
+    LoginIn,
+    MeOut,
+    ProfileIn,
+    ProvidersOut,
+    SignupIn,
+    TokenOut,
+    UserOut,
+)
 from app.config import settings
-from app.db.models import User
+from app.db.models import User, UserStatus
 from app.db.repositories.users import UserRepository
 from app.dependencies import CurrentUser, SessionDep
+from app.notifications.service import get_notifier
 from app.security import (
     InvalidTokenError,
     create_access_token,
@@ -48,26 +58,53 @@ async def providers() -> ProvidersOut:
     return ProvidersOut(google=settings.google_enabled)
 
 
-@router.post("/signup", status_code=status.HTTP_201_CREATED)
+@router.post("/signup", status_code=status.HTTP_201_CREATED, responses={409: {}, 422: {}})
 async def signup(body: SignupIn, session: SessionDep) -> TokenOut:
+    """A teacher or student account, pending approval (spec 016 AC-1, AC-2)."""
     repo = UserRepository(session)
     if await repo.get_by_email(body.email) is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, "An account with this email already exists.")
+    accounts = AccountService(session, get_notifier())
     try:
         user = await repo.create(
             User(
                 email=body.email,
                 full_name=body.full_name,
                 hashed_password=hash_password(body.password),
+                role=body.role,
+                status=UserStatus.incomplete.value,
             )
         )
+        await accounts.apply_profile(user, body)
         await session.commit()
+    except AccountError as exc:
+        await session.rollback()
+        raise HTTPException(exc.status_code, str(exc)) from None
     except IntegrityError:  # a concurrent sign-up with the same email
         await session.rollback()
         raise HTTPException(
             status.HTTP_409_CONFLICT, "An account with this email already exists."
         ) from None
+    await session.refresh(user)
+    await accounts.notify_approvers(user)
     return _token_response(user)
+
+
+@router.post("/complete-profile", responses={409: {}, 422: {}})
+async def complete_profile(body: ProfileIn, user: CurrentUser, session: SessionDep) -> MeOut:
+    """A Google sign-in chooses role, school and class; then it waits for approval (AC-7)."""
+    if user.status != UserStatus.incomplete.value:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Your profile is already set up.")
+    accounts = AccountService(session, get_notifier())
+    try:
+        await accounts.apply_profile(user, body)
+        await session.commit()
+    except AccountError as exc:
+        await session.rollback()
+        raise HTTPException(exc.status_code, str(exc)) from None
+    await session.refresh(user)
+    await accounts.notify_approvers(user)
+    return await accounts.me(user)
 
 
 @router.post("/login")
@@ -81,8 +118,9 @@ async def login(body: LoginIn, session: SessionDep) -> TokenOut:
 
 
 @router.get("/me")
-async def me(user: CurrentUser) -> UserOut:
-    return UserOut.model_validate(user)
+async def me(user: CurrentUser, session: SessionDep) -> MeOut:
+    """Signed in, whatever the approval status: the UI shows the waiting page from this."""
+    return await AccountService(session, get_notifier()).me(user)
 
 
 @router.get("/google/login")
@@ -158,6 +196,8 @@ async def google_callback(
                     full_name=profile.get("name"),
                     google_sub=profile["sub"],
                     avatar_url=profile.get("picture"),
+                    # Must choose role, school and class before approval (spec 016 AC-7).
+                    status=UserStatus.incomplete.value,
                 )
             )
     if not user.is_active:

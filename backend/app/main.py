@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routes import auth, chat, documents, notifications
+from app.api.routes import admin, auth, chat, classes, documents, notifications, schools
 from app.config import settings
 from app.db.session import engine
 from app.ingestion.service import recover_and_reindex
@@ -39,7 +39,15 @@ app.add_middleware(
     allow_headers=["Authorization", "Content-Type"],
 )
 
-for router in (auth.router, documents.router, chat.router, notifications.router):
+for router in (
+    auth.router,
+    documents.router,
+    chat.router,
+    notifications.router,
+    schools.router,
+    admin.router,
+    classes.router,
+):
     app.include_router(router, prefix="/api/v1")
 
 

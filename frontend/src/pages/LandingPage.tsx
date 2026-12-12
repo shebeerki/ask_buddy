@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { BookOpenCheck, FileText, History, Layers, Sparkles, Zap } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Navigate, useLocation } from "react-router-dom";
+import { RolePicker, SchoolClassPicker, type Placement } from "../components/SchoolClassPicker";
 import { useAuth } from "../auth/AuthProvider";
 import { Alert, Button, Logo, Spinner } from "../components/ui";
 import { API_URL, ApiError, api } from "../lib/api";
@@ -152,6 +153,8 @@ function AuthCard({ initialError }: { initialError?: string }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [fullName, setFullName] = useState("");
+  const [role, setRole] = useState<"student" | "teacher">("student");
+  const [placement, setPlacement] = useState<Placement>({ schoolId: null, classIds: [] });
   const [error, setError] = useState<string | null>(initialError ?? null);
   const [submitting, setSubmitting] = useState(false);
   const providers = useQuery({ queryKey: ["providers"], queryFn: () => api<Providers>("/api/v1/auth/providers") });
@@ -166,7 +169,20 @@ function AuthCard({ initialError }: { initialError?: string }) {
     setSubmitting(true);
     try {
       if (mode === "login") await login(email, password);
-      else await signup(email, password, fullName);
+      else {
+        if (!placement.schoolId || placement.classIds.length === 0) {
+          setError(role === "student" ? "Choose your school and class." : "Choose your school and at least one class.");
+          return;
+        }
+        await signup({
+          email,
+          password,
+          full_name: fullName || null,
+          role,
+          school_id: placement.schoolId,
+          class_ids: placement.classIds,
+        });
+      }
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Something went wrong. Please try again.");
     } finally {
@@ -184,7 +200,7 @@ function AuthCard({ initialError }: { initialError?: string }) {
         {mode === "login" ? "Sign in" : "Create your account"}
       </h2>
       <p className="mt-2 text-center text-sm text-ink-2">
-        {mode === "login" ? "Pick up where you left off." : "Free to start. It takes less than a minute."}
+        {mode === "login" ? "Pick up where you left off." : "Join your school's class on AskBuddy."}
       </p>
 
       {google && (
@@ -208,6 +224,7 @@ function AuthCard({ initialError }: { initialError?: string }) {
 
       {showForm && (
         <form onSubmit={onSubmit} className={`space-y-4 ${google ? "mt-6 border-t border-line pt-6" : "mt-7"}`}>
+          {mode === "signup" && <RolePicker role={role} onChange={setRole} />}
           {mode === "signup" && (
             <label className="block">
               <span className="mb-1.5 block text-sm font-medium text-ink-2">Full name</span>
@@ -240,6 +257,14 @@ function AuthCard({ initialError }: { initialError?: string }) {
               autoComplete={mode === "login" ? "current-password" : "new-password"}
             />
           </label>
+          {mode === "signup" && <SchoolClassPicker role={role} value={placement} onChange={setPlacement} />}
+          {mode === "signup" && (
+            <p className="text-xs text-ink-3">
+              {role === "student"
+                ? "A teacher of your class approves your account before you can start."
+                : "An administrator approves teacher accounts before you can start."}
+            </p>
+          )}
           {error && <Alert>{error}</Alert>}
           <Button type="submit" loading={submitting} className="w-full py-3.5 text-[15px]">
             {mode === "login" ? "Sign in" : "Create account"}

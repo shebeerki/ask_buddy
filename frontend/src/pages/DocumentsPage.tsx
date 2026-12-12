@@ -9,6 +9,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useRef, useState, type DragEvent, type ReactNode } from "react";
+import { ClassMaterials } from "../components/ClassMaterials";
 import { DocumentViewer } from "../components/DocumentViewer";
 import { StatusBadge } from "../components/DocumentStatus";
 import { useToast } from "../components/Toaster";
@@ -66,7 +67,7 @@ export default function DocumentsPage() {
               </div>
               <p className="mt-3 font-semibold">Your library is empty</p>
               <p className="mt-1 max-w-sm text-sm text-ink-2">
-                Drop a PDF, Markdown or text file above. It is split into passages and indexed for keyword and meaning
+                Drop a PDF, Word, Markdown or text file above. It is split into passages and indexed for keyword and meaning
                 search, usually within a minute.
               </p>
             </div>
@@ -144,6 +145,8 @@ export default function DocumentsPage() {
             </button>
           </div>
         )}
+
+        <ClassMaterials />
       </div>
     </div>
   );
@@ -339,7 +342,7 @@ function UploadZone({ onUploaded }: { onUploaded: () => void }) {
           <CloudUpload className="size-7" />
         </div>
         <p className="mt-4 font-semibold">{upload.isPending ? "Uploading…" : "Drop your notes here, or click to browse"}</p>
-        <p className="mt-1 text-sm text-ink-3">PDF (with a text layer), Markdown or plain text · up to {MAX_MB} MB</p>
+        <p className="mt-1 text-sm text-ink-3">PDF (with a text layer), Word, Markdown or plain text · up to {MAX_MB} MB</p>
         {progress !== null && (
           <div className="mt-5 h-2 w-full max-w-xs overflow-hidden rounded-full bg-surface-2" aria-label="Upload progress">
             <div className="h-full rounded-full bg-gradient-to-r from-brand to-peach transition-all" style={{ width: `${Math.round(progress * 100)}%` }} />

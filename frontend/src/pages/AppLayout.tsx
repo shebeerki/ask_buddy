@@ -1,9 +1,22 @@
 import { useQuery } from "@tanstack/react-query";
-import { BarChart3, ChevronLeft, LibraryBig, LogOut, Menu, Monitor, Moon, Plus, Sun } from "lucide-react";
+import {
+  BarChart3,
+  ChevronLeft,
+  LibraryBig,
+  LogOut,
+  Menu,
+  Monitor,
+  Moon,
+  Plus,
+  School,
+  ShieldCheck,
+  Sun,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, Navigate, Outlet, useMatch, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth/AuthProvider";
 import { SourcesPane } from "../components/SourcesPane";
+import AccountStatusPage from "./AccountStatusPage";
 import { Avatar, Logo, Spinner } from "../components/ui";
 import { api } from "../lib/api";
 import { usePersistentFlag } from "../lib/panes";
@@ -27,6 +40,8 @@ export default function AppLayout() {
     );
   }
   if (!user) return <Navigate to="/" replace />;
+  // Pending, rejected or unfinished accounts see only their status (spec 016 AC-2).
+  if (user.status !== "approved") return <AccountStatusPage />;
 
   return (
     <div className="flex h-full flex-col">
@@ -59,6 +74,10 @@ export default function AppLayout() {
 function TopBar({ onMenu }: { onMenu: () => void }) {
   const navigate = useNavigate();
   const inLibrary = useMatch("/documents") !== null;
+  const inAdmin = useMatch("/admin/*") !== null;
+  const inClasses = useMatch("/classes/*") !== null;
+  const { user } = useAuth();
+  const section = inAdmin ? "Admin" : inClasses ? "Classes" : inLibrary ? "Library" : "Study";
   return (
     <header className="flex items-center gap-2 border-b border-line bg-canvas px-3 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2 sm:px-4 lg:border-b-0">
       <button
@@ -75,10 +94,26 @@ function TopBar({ onMenu }: { onMenu: () => void }) {
         <span className="text-line-strong" aria-hidden>
           /
         </span>
-        <span className="font-semibold text-ink">{inLibrary ? "Library" : "Study"}</span>
+        <span className="font-semibold text-ink">{section}</span>
       </nav>
       <div className="ml-auto flex items-center gap-2">
-        {inLibrary ? (
+        {user?.role === "admin" && !inAdmin && (
+          <Link
+            to="/admin/resources"
+            className="hidden items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 py-2 text-sm font-semibold text-ink hover:bg-surface-2 md:inline-flex"
+          >
+            <ShieldCheck className="size-4" aria-hidden /> Admin
+          </Link>
+        )}
+        {(user?.role === "teacher" || user?.role === "admin") && !inClasses && (
+          <Link
+            to="/classes"
+            className="hidden items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 py-2 text-sm font-semibold text-ink hover:bg-surface-2 md:inline-flex"
+          >
+            <School className="size-4" aria-hidden /> Classes
+          </Link>
+        )}
+        {inLibrary || inAdmin || inClasses ? (
           <Link
             to="/chat"
             className="hidden items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 py-2 text-sm font-semibold text-ink hover:bg-surface-2 sm:inline-flex"
@@ -164,6 +199,11 @@ function AvatarMenu() {
           <div className="border-b border-line px-3 pt-2 pb-3">
             <div className="truncate text-sm font-semibold">{user?.full_name || user?.email}</div>
             {user?.full_name && <div className="truncate text-xs text-ink-3">{user.email}</div>}
+            <div className="mt-1 text-xs text-ink-3">
+              <span className="font-semibold capitalize text-ink-2">{user?.role}</span>
+              {user?.school && ` · ${user.school.name}`}
+              {user?.student_class && ` · ${user.student_class.grade_name}`}
+            </div>
           </div>
           <div className="py-1">
             <button role="menuitem" className={item} onClick={() => setShowUsage((v) => !v)} aria-expanded={showUsage}>
@@ -173,6 +213,16 @@ function AvatarMenu() {
             <Link role="menuitem" to="/documents" className={item} onClick={() => setOpen(false)}>
               <LibraryBig className="size-4 text-ink-3" aria-hidden /> Library
             </Link>
+            {(user?.role === "teacher" || user?.role === "admin") && (
+              <Link role="menuitem" to="/classes" className={item} onClick={() => setOpen(false)}>
+                <School className="size-4 text-ink-3" aria-hidden /> Classes
+              </Link>
+            )}
+            {user?.role === "admin" && (
+              <Link role="menuitem" to="/admin/resources" className={item} onClick={() => setOpen(false)}>
+                <ShieldCheck className="size-4 text-ink-3" aria-hidden /> Admin
+              </Link>
+            )}
           </div>
           <div className="border-t border-line px-3 py-2.5">
             <div className="mb-1.5 text-xs font-semibold text-ink-3">Theme</div>
@@ -207,6 +257,7 @@ const KIND_LABEL: Record<UsageTotal["kind"], string> = {
   chat: "Answers",
   embed_query: "Question embeddings",
   embed_document: "Document embeddings",
+  moderation: "Content review",
 };
 
 /** How much chat input came from Claude's prompt cache (spec 007). */

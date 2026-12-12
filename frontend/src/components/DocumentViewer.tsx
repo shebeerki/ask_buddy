@@ -20,7 +20,7 @@ export interface CitedPassage {
   text: string;
 }
 
-type Loaded = { url: string; pdf: boolean; text: string | null };
+type Loaded = { url: string; pdf: boolean; word?: boolean; text: string | null };
 
 /** Shows the stored file exactly as uploaded: PDFs in the browser's viewer, Markdown rendered
  * (with a source toggle), plain text as is. With `cited`, it opens at that passage: PDFs on its
@@ -51,6 +51,12 @@ export function DocumentViewer({
     setSource(false);
     fetchFile(`/api/v1/documents/${doc.id}/file`, controller.signal)
       .then(async (blob) => {
+        // Word files (spec 016) can't be shown in a browser: offer them as a download.
+        if (blob.type.includes("officedocument")) {
+          url = URL.createObjectURL(blob);
+          setFile({ url, pdf: false, word: true, text: null });
+          return;
+        }
         // The server sends PDFs as application/pdf and everything else as text/plain.
         const pdf = blob.type.startsWith("application/pdf");
         // Typed blob so the browser's PDF viewer opens it; text stays text/plain (never HTML).
@@ -96,7 +102,7 @@ export function DocumentViewer({
                 {showSource ? "Rendered" : "Source"}
               </button>
             )}
-            <a
+            {!file.word && <a
               href={pdfSrc}
               target="_blank"
               rel="noopener"
@@ -105,7 +111,7 @@ export function DocumentViewer({
               title="Open in a new tab"
             >
               <ExternalLink className="size-4" />
-            </a>
+            </a>}
             <a
               href={file.url}
               download={doc.filename}
@@ -130,6 +136,13 @@ export function DocumentViewer({
           ) : !file ? (
             <div className="flex h-full items-center justify-center p-12">
               <Spinner className="size-5 text-ink-3" />
+            </div>
+          ) : file.word ? (
+            <div className="flex h-full flex-col items-center justify-center gap-3 p-10 text-center text-sm text-ink-2">
+              <p>Word documents can't be shown here.</p>
+              <a href={file.url} download={doc?.filename} className="rounded-full bg-action px-4 py-2 font-semibold text-on-action">
+                Download {doc?.filename}
+              </a>
             </div>
           ) : file.pdf ? (
             // key: a new page number reloads the viewer at that page.

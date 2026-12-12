@@ -18,9 +18,11 @@ from pathlib import Path
 from fastapi import UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.access import can_change_document
 from app.config import settings
-from app.db.models import Document, DocumentStatus
+from app.db.models import Document, DocumentStatus, User
 from app.db.repositories.documents import DocumentRepository
+from app.db.repositories.search import SearchScope
 from app.ingestion.parsers import MIME_TYPES, UnsupportedFileError, check_content
 from app.notifications.service import Notifier, document_deleted_event, document_event
 from app.utils import MaxFileSIzeError, save_and_hash
@@ -102,24 +104,34 @@ class DocumentService:
         self.repo = DocumentRepository(session)
         self.notifier = notifier
 
-    async def stored_file(self, owner_id: uuid.UUID, document_id: uuid.UUID) -> Document:
-        """The document, if the user owns it and its file is still on disk."""
-        document = await self.repo.get_owned(owner_id, document_id)
+    async def stored_file(self, scope: SearchScope | None, document_id: uuid.UUID) -> Document:
+        """The document, if the scope may read it (None: any, for admins reviewing) and its
+        file is still on disk."""
+        document = (
+            await self.repo.get(document_id)
+            if scope is None
+            else await self.repo.get_readable(scope, document_id)
+        )
         if document is None or not await asyncio.to_thread(Path(document.storage_path).is_file):
             raise DocumentNotFoundError
         return document
 
+    async def _lock_changeable(self, user: User, document_id: uuid.UUID) -> Document:
+        document = await self.repo.lock(document_id)
+        if document is None or not await can_change_document(self.session, user, document):
+            raise DocumentNotFoundError
+        return document
+
     async def replace(
-        self, owner_id: uuid.UUID, document_id: uuid.UUID, upload: UploadFile
+        self, user: User, document_id: uuid.UUID, upload: UploadFile
     ) -> tuple[Document, bool]:
         """Swap in a new file. Returns the document and whether it must be (re)processed.
 
         The row is locked for the whole swap, so a concurrent replace waits, and an ingestion
         run still working on the old file sees the new content_hash and discards its result.
         """
-        document = await self.repo.lock_owned(owner_id, document_id)
-        if document is None:
-            raise DocumentNotFoundError
+        document = await self._lock_changeable(user, document_id)
+        owner_id = document.owner_id
         # A new stored name per version: the old file stays readable until the swap commits.
         received = await receive_file(upload, f"{document.id}-{uuid.uuid4().hex[:8]}")
         committed = False
@@ -134,7 +146,7 @@ class DocumentService:
                 await self.session.refresh(document)
                 return document, True
 
-            other = await self.repo.get_by_hash(owner_id, received.content_hash)
+            other = await self.repo.get_by_hash(owner_id, received.content_hash, document.class_id)
             if other is not None:
                 raise DuplicateDocumentError(other)
 
@@ -148,6 +160,12 @@ class DocumentService:
             document.title = None
             document.status = DocumentStatus.pending.value
             document.error = None
+            # A new file is reviewed again (ADR 0021).
+            document.review = None
+            document.review_decision = None
+            document.reviewed_by = None
+            document.reviewed_at = None
+            document.review_note = None
             await self.session.commit()
             committed = True
         finally:
@@ -165,10 +183,9 @@ class DocumentService:
         )
         return document, True
 
-    async def delete(self, owner_id: uuid.UUID, document_id: uuid.UUID) -> None:
-        document = await self.repo.lock_owned(owner_id, document_id)
-        if document is None:
-            raise DocumentNotFoundError
+    async def delete(self, user: User, document_id: uuid.UUID) -> None:
+        document = await self._lock_changeable(user, document_id)
+        owner_id = document.owner_id
         path, filename = document.storage_path, document.filename
         # Chunks cascade with the row; embedding_cache has no link to documents and stays.
         await self.repo.delete(document.id)

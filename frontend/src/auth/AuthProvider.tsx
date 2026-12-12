@@ -1,14 +1,25 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, setUnauthorizedHandler, tokenStore } from "../lib/api";
-import type { TokenResponse, User } from "../lib/types";
+import type { Me, TokenResponse } from "../lib/types";
+
+export interface SignupBody {
+  email: string;
+  password: string;
+  full_name: string | null;
+  role: "student" | "teacher";
+  school_id: string;
+  class_ids: string[];
+}
 
 interface AuthState {
-  user: User | null;
+  user: Me | null;
   loading: boolean;
   login: (email: string, password: string) => Promise<void>;
-  signup: (email: string, password: string, fullName: string) => Promise<void>;
+  signup: (body: SignupBody) => Promise<void>;
   acceptToken: (token: string) => Promise<void>;
+  /** Re-read the account (status, school, classes), e.g. after an approval. */
+  refresh: () => Promise<void>;
   logout: () => void;
 }
 
@@ -16,7 +27,7 @@ const AuthContext = createContext<AuthState | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUser] = useState<Me | null>(null);
   const [loading, setLoading] = useState(() => tokenStore.get() !== null);
 
   const logout = useCallback(() => {
@@ -33,15 +44,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Restore the session from a stored token.
   useEffect(() => {
     if (!tokenStore.get()) return;
-    api<User>("/api/v1/auth/me")
+    api<Me>("/api/v1/auth/me")
       .then(setUser)
       .catch(() => tokenStore.clear())
       .finally(() => setLoading(false));
   }, []);
 
-  const finish = useCallback((response: TokenResponse) => {
+  const finish = useCallback(async (response: TokenResponse) => {
     tokenStore.set(response.access_token);
-    setUser(response.user);
+    setUser(await api<Me>("/api/v1/auth/me")); // with school and classes
   }, []);
 
   const value = useMemo<AuthState>(
@@ -51,17 +62,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       logout,
       login: async (email, password) =>
         finish(await api<TokenResponse>("/api/v1/auth/login", { method: "POST", body: JSON.stringify({ email, password }) })),
-      signup: async (email, password, fullName) =>
-        finish(
-          await api<TokenResponse>("/api/v1/auth/signup", {
-            method: "POST",
-            body: JSON.stringify({ email, password, full_name: fullName || null }),
-          }),
-        ),
+      signup: async (body) =>
+        finish(await api<TokenResponse>("/api/v1/auth/signup", { method: "POST", body: JSON.stringify(body) })),
       acceptToken: async (token) => {
         tokenStore.set(token);
-        setUser(await api<User>("/api/v1/auth/me"));
+        setUser(await api<Me>("/api/v1/auth/me"));
       },
+      refresh: async () => setUser(await api<Me>("/api/v1/auth/me")),
     }),
     [user, loading, logout, finish],
   );

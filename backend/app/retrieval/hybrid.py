@@ -3,13 +3,12 @@ Rank Fusion (architecture.md, "Hybrid query")."""
 
 import asyncio
 import time
-import uuid
 from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import settings
-from app.db.repositories.search import ChunkHit, SearchRepository
+from app.db.repositories.search import ChunkHit, SearchRepository, SearchScope
 from app.llm.embeddings import Embedder, EmbeddingResult
 
 
@@ -57,14 +56,14 @@ class HybridRetriever:
         self.embedder = embedder
         self.session_factory = session_factory
 
-    async def retrieve(self, owner_id: uuid.UUID, query: str) -> RetrievalResult:
+    async def retrieve(self, scope: SearchScope, query: str) -> RetrievalResult:
         k = settings.RETRIEVAL_CANDIDATES
         started = time.perf_counter()
         # Embed the question while the BM25 query runs: the embedding call is the slow part.
         embed_task = asyncio.create_task(self.embedder.embed([query], "query"))
         try:
             async with self.session_factory() as session, session.begin():
-                bm25 = await SearchRepository(session).bm25(owner_id, query, k)
+                bm25 = await SearchRepository(session).bm25(scope, query, k)
         except BaseException:
             embed_task.cancel()
             raise
@@ -72,7 +71,7 @@ class HybridRetriever:
         embed_ms = int((time.perf_counter() - started) * 1000)
         async with self.session_factory() as session, session.begin():
             vector = await SearchRepository(session).vector(
-                owner_id, embedding.vectors[0], k, self.embedder.model
+                scope, embedding.vectors[0], k, self.embedder.model
             )
         fused = rrf_fuse(bm25, vector, k=settings.RRF_K, top_n=settings.RETRIEVAL_TOP_N)
         return RetrievalResult(fused, embedding, embed_ms)

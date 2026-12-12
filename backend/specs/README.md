@@ -51,6 +51,7 @@ ADRs, checking the ACs by hand and closing test gaps. Don't do this for new feat
 | 013 | [Upload documents from the chat](013-upload-from-chat/spec.md) | In progress | 0015 | Try with the real backend |
 | 014 | [Topics, with chats that search only the topic's documents](014-topics/spec.md) | Approved | 0017, 0018 | Accept ADR 0018 (T0), then T1 |
 | 015 | [Three-pane study workspace and visual refresh](015-study-workspace/spec.md) | In progress | — | T7 (topic parts) after 014 T8; T8 checks |
+| 016 | [Schools, classes and roles, with class materials and content review](016-schools-roles-materials/spec.md) | In progress | 0019, 0020, 0021 | T8 leftovers (sources pane count, phone, dark mode); T9 check by hand with a real API key. 014 must be re-planned on top (migration becomes 0003; topic scope inside ADR 0020's scope) |
 
 ## Gaps against the constitution
 

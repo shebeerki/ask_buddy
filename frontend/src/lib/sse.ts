@@ -3,7 +3,7 @@
 // from fetch() directly and hands each event over as soon as it arrives.
 
 import { API_URL, ApiError, authHeaders, detailOf } from "./api";
-import type { Source, TurnUsage } from "./types";
+import type { Source, Topic, TurnUsage } from "./types";
 
 export type ChatStreamEvent =
   | { event: "user_message"; data: { id: number; session_id: string; title: string } }
@@ -16,7 +16,7 @@ export type ChatStreamEvent =
         message_id: number | null;
         usage: TurnUsage | null;
         // set on fixed replies: why there was no answer (spec 013 offers the next step)
-        reason?: "no_documents" | "processing" | "nothing_found";
+        reason?: "no_documents" | "processing" | "nothing_found" | "topic_empty";
       };
     }
   | { event: "error"; data: { detail: string; message_id?: number | null } };
@@ -24,13 +24,14 @@ export type ChatStreamEvent =
 export async function streamChat(
   sessionId: string,
   content: string,
+  topic: Topic,
   onEvent: (event: ChatStreamEvent) => void,
   signal: AbortSignal,
 ): Promise<void> {
   const response = await fetch(`${API_URL}/api/v1/chat/sessions/${sessionId}/messages`, {
     method: "POST",
     headers: { ...authHeaders(), "Content-Type": "application/json", Accept: "text/event-stream" },
-    body: JSON.stringify({ content }),
+    body: JSON.stringify({ content, topic }),
     signal,
   });
   if (!response.ok || !response.body) {

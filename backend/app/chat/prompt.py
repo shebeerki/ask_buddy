@@ -46,6 +46,15 @@ NOTHING_FOUND_REPLY = (
     "I couldn't find anything about this in your class materials, so I won't guess. Try asking "
     "in other words."
 )
+# The same two cases when the question was narrowed to a class, subject or chapter (spec 017).
+TOPIC_EMPTY_REPLY = (
+    "There are no ready materials for the topic you picked. Pick another one, or search all your "
+    "class materials."
+)
+NOTHING_IN_TOPIC_REPLY = (
+    "I couldn't find anything about this in the topic you picked, so I won't guess. Try other "
+    "words, or search all your class materials."
+)
 
 
 def format_sources(chunks: list[RankedChunk]) -> str:

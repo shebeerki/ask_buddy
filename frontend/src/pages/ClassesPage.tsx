@@ -3,16 +3,38 @@ import { Check, ChevronDown, ChevronRight, FileUp, Upload, Users, X } from "luci
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Navigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "../auth/AuthProvider";
+import { DeleteButton } from "../components/ClassMaterials";
+import { DeleteDocumentDialog } from "../components/DeleteDocumentDialog";
 import { StatusBadge } from "../components/DocumentStatus";
 import { Alert, Button, Spinner } from "../components/ui";
 import { ApiError, api, uploadWithProgress } from "../lib/api";
+import { TOPICS_KEY } from "../lib/queryKeys";
 import { flatten, useLoadMore, usePagedList } from "../lib/paging";
 import { classLabel } from "../lib/schools";
-import type { AdminUser, Batch, BatchDetail, BatchUpload, SchoolClass } from "../lib/types";
+import type { AdminUser, Batch, BatchDetail, BatchUpload, DocumentItem, SchoolClass } from "../lib/types";
 import { Chip, Empty, LoadMore, field, fmtDate } from "./admin/shared";
 
 const MAX_FILES = 50;
 const ACCEPT = ".pdf,.docx,.md,.txt";
+/** Suggestions for the subject field; teachers can type any other. */
+const COMMON_SUBJECTS = [
+  "Arabic",
+  "Art",
+  "Biology",
+  "Business Studies",
+  "Chemistry",
+  "Computer Science",
+  "Economics",
+  "English",
+  "French",
+  "Geography",
+  "History",
+  "Islamic Studies",
+  "Mathematics",
+  "Moral, Social and Cultural Studies",
+  "Physics",
+  "Science",
+];
 
 /** A teacher's classes (spec 016): approve students, upload materials in batches and track
  * them (AC-4, AC-13, AC-14). Admins see every class. */
@@ -174,8 +196,16 @@ function Materials({ schoolClass }: { schoolClass: SchoolClass }) {
   const batches = usePagedList<Batch>(["classes", schoolClass.id, "batches"], `/api/v1/classes/${schoolClass.id}/batches`, { limit: 20 });
   const sentinel = useLoadMore(Boolean(batches.hasNextPage), batches.isFetchingNextPage, () => void batches.fetchNextPage());
   const items = flatten(batches.data?.pages);
+  // The class's own subjects first, then common ones it doesn't have yet.
+  const own = [...new Set(items.flatMap((b) => (b.subject ? [b.subject] : [])))];
+  const subjects = [...own, ...COMMON_SUBJECTS.filter((c) => !own.some((o) => o.toLowerCase() === c.toLowerCase()))];
   return (
     <div className="space-y-4">
+      <datalist id="class-subjects">
+        {subjects.map((s) => (
+          <option key={s} value={s} />
+        ))}
+      </datalist>
       <BatchUploadForm
         classId={schoolClass.id}
         onDone={() => void queryClient.invalidateQueries({ queryKey: ["classes", schoolClass.id, "batches"] })}
@@ -205,6 +235,7 @@ function Materials({ schoolClass }: { schoolClass: SchoolClass }) {
 function BatchUploadForm({ classId, onDone }: { classId: string; onDone: () => void }) {
   const input = useRef<HTMLInputElement>(null);
   const [name, setName] = useState("");
+  const [subject, setSubject] = useState(""); // kept after an upload: the next is often the same
   const [files, setFiles] = useState<File[]>([]);
   const [progress, setProgress] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -216,6 +247,7 @@ function BatchUploadForm({ classId, onDone }: { classId: string; onDone: () => v
     if (files.length > MAX_FILES) return setError(`Upload at most ${MAX_FILES} files at a time.`);
     const form = new FormData();
     form.append("name", name.trim() || files[0]?.name || "Upload");
+    if (subject.trim()) form.append("subject", subject.trim());
     for (const f of files) form.append("files", f);
     setError(null);
     setResult(null);
@@ -238,7 +270,16 @@ function BatchUploadForm({ classId, onDone }: { classId: string; onDone: () => v
   return (
     <form onSubmit={submit} className="space-y-3 rounded-2xl border border-line bg-surface p-4 shadow-soft">
       <div className="text-sm font-semibold">Upload materials</div>
-      <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
+      <div className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
+        <input
+          className={field}
+          placeholder="Subject (optional), e.g. Science"
+          list="class-subjects"
+          maxLength={80}
+          value={subject}
+          onChange={(e) => setSubject(e.target.value)}
+          aria-label="Subject"
+        />
         <input className={field} placeholder="Name, e.g. Science term 1" maxLength={160} value={name} onChange={(e) => setName(e.target.value)} aria-label="Batch name" />
         <label className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-full border border-line px-4 py-2 text-sm font-semibold hover:bg-surface-2">
           <FileUp className="size-4" aria-hidden /> Choose files
@@ -257,7 +298,7 @@ function BatchUploadForm({ classId, onDone }: { classId: string; onDone: () => v
           {files.length} file{files.length === 1 ? "" : "s"}: {files.map((f) => f.name).join(", ")}
         </p>
       )}
-      <p className="text-xs text-ink-3">PDF, Word, Markdown or text, up to {MAX_FILES} files. Every file is checked before students can see it.</p>
+      <p className="text-xs text-ink-3">PDF, Word, Markdown or text, up to {MAX_FILES} files. Use one file per chapter, so students can pick a chapter. Every file is checked before students can see it.</p>
       {error && <Alert>{error}</Alert>}
       {result && (
         <Alert tone={rejected.length ? "error" : "success"}>
@@ -289,6 +330,7 @@ const COUNT_LABELS: [keyof Batch["counts"], string, "success" | "warn" | "danger
 /** One batch with its counts; expands to its files in upload order (AC-14). */
 function BatchRow({ batch }: { batch: Batch }) {
   const [open, setOpen] = useState(false);
+  const [deleting, setDeleting] = useState<DocumentItem | null>(null);
   const detail = useQuery({
     queryKey: ["classes", batch.class_id, "batches", batch.id],
     queryFn: () => api<BatchDetail>(`/api/v1/batches/${batch.id}`),
@@ -301,6 +343,7 @@ function BatchRow({ batch }: { batch: Batch }) {
         <div className="min-w-0 flex-1">
           <div className="font-semibold">{batch.name}</div>
           <div className="text-xs text-ink-3">
+            {batch.subject && <span className="font-semibold text-ink-2">{batch.subject} · </span>}
             {batch.total} file{batch.total === 1 ? "" : "s"} · {batch.uploader_email ?? "—"} · {fmtDate(batch.created_at)}
           </div>
         </div>
@@ -314,18 +357,69 @@ function BatchRow({ batch }: { batch: Batch }) {
       </button>
       {open && (
         <div className="mt-3 ml-6">
+          <SubjectEditor batch={batch} />
           {detail.isLoading && <Spinner className="size-4 text-ink-3" />}
+          {detail.data?.documents.length === 0 && <p className="text-xs text-ink-3">All files of this upload were deleted.</p>}
           <ul className="space-y-1.5">
             {detail.data?.documents.map((d) => (
               <li key={d.id} className="flex flex-wrap items-center gap-2">
                 <span className="min-w-0 flex-1 truncate">{d.title || d.filename}</span>
                 <StatusBadge status={d.status} />
+                <DeleteButton filename={d.filename} onClick={() => setDeleting(d)} />
                 {(d.error || d.review?.reason) && <span className="w-full text-xs text-ink-3">{d.error || d.review?.reason}</span>}
               </li>
             ))}
           </ul>
+          <DeleteDocumentDialog doc={deleting} onClose={() => setDeleting(null)} />
         </div>
       )}
     </li>
+  );
+}
+
+/** Change or clear an upload's subject (spec 017 AC-2). */
+function SubjectEditor({ batch }: { batch: Batch }) {
+  const queryClient = useQueryClient();
+  const [value, setValue] = useState(batch.subject ?? "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => setValue(batch.subject ?? ""), [batch.subject]);
+  const changed = value.trim() !== (batch.subject ?? "");
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!changed) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const saved = await api<Batch>(`/api/v1/batches/${batch.id}`, { method: "PATCH", body: JSON.stringify({ subject: value.trim() || null }) });
+      setValue(saved.subject ?? "");
+      await queryClient.invalidateQueries({ queryKey: ["classes", batch.class_id, "batches"] });
+      void queryClient.invalidateQueries({ queryKey: TOPICS_KEY });
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Couldn't save the subject.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <form onSubmit={save} className="mb-3 flex flex-wrap items-center gap-2">
+      <label className="flex items-center gap-2 text-xs font-semibold text-ink-2">
+        Subject
+        <input
+          className={`${field} py-1.5 font-normal text-ink`}
+          placeholder="None"
+          list="class-subjects"
+          maxLength={80}
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+        />
+      </label>
+      {changed && (
+        <Button type="submit" className="px-3 py-1.5" loading={busy}>
+          Save
+        </Button>
+      )}
+      {error && <span className="text-xs text-danger-ink">{error}</span>}
+    </form>
   );
 }

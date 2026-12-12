@@ -12,12 +12,13 @@ import { useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../auth/AuthProvider";
 import { ClassMaterials } from "../components/ClassMaterials";
+import { DeleteDocumentDialog } from "../components/DeleteDocumentDialog";
 import { DocumentViewer } from "../components/DocumentViewer";
 import { StatusBadge } from "../components/DocumentStatus";
 import { useToast } from "../components/Toaster";
-import { Alert, Button, Modal, Spinner } from "../components/ui";
+import { Alert, Spinner } from "../components/ui";
 import { ApiError, api, uploadWithProgress } from "../lib/api";
-import { removeDocument, useLiveStatus } from "../lib/notifications";
+import { useLiveStatus } from "../lib/notifications";
 import type { DocumentItem, DocumentList } from "../lib/types";
 import { ALLOWED, checkFile, formatSize, typeLabel } from "../lib/uploads";
 
@@ -131,7 +132,7 @@ export default function DocumentsPage() {
 
         {replace.input}
         <DocumentViewer doc={viewing} onClose={() => setViewing(null)} />
-        <DeleteDialog doc={deleting} onClose={() => setDeleting(null)} />
+        <DeleteDocumentDialog doc={deleting} onClose={() => setDeleting(null)} />
 
         {pages > 1 && (
           <div className="mt-4 flex items-center justify-end gap-3 text-sm text-ink-2">
@@ -384,38 +385,4 @@ function useReplace() {
       />
     ),
   };
-}
-
-function DeleteDialog({ doc, onClose }: { doc: DocumentItem | null; onClose: () => void }) {
-  const queryClient = useQueryClient();
-  const toast = useToast();
-  const mutation = useMutation({
-    mutationFn: (d: DocumentItem) => api<void>(`/api/v1/documents/${d.id}`, { method: "DELETE" }),
-    onSuccess: (_, d) => {
-      removeDocument(queryClient, d.id);
-      toast({ tone: "success", title: `“${d.filename}” deleted` });
-      onClose();
-    },
-    onError: (err) =>
-      toast({ tone: "error", title: "Couldn't delete the file", body: err instanceof ApiError ? err.message : undefined }),
-  });
-
-  return (
-    <Modal open={doc !== null} onClose={() => !mutation.isPending && onClose()} title="Delete this file?">
-      <div className="px-5 py-4 text-sm text-ink-2">
-        <p>
-          <span className="font-semibold text-ink">“{doc?.filename}”</span> will be removed from your library and from
-          search. Answers you already received keep their quotes.
-        </p>
-        <div className="mt-5 flex justify-end gap-2">
-          <Button variant="secondary" onClick={onClose} disabled={mutation.isPending}>
-            Cancel
-          </Button>
-          <Button variant="danger" loading={mutation.isPending} onClick={() => doc && mutation.mutate(doc)}>
-            Delete
-          </Button>
-        </div>
-      </div>
-    </Modal>
-  );
 }

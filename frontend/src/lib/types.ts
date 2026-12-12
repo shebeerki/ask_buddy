@@ -105,6 +105,7 @@ export interface Batch {
   id: string;
   class_id: string;
   name: string;
+  subject: string | null;
   uploaded_by: string | null;
   uploader_email: string | null;
   created_at: string;
@@ -167,6 +168,21 @@ export interface Searchable {
   own: number;
   class_materials: number;
   total: number;
+}
+
+/** One class's ready files, to narrow a question (`GET /documents/topics`, spec 017). */
+export interface ClassTopics {
+  class_id: string;
+  grade_name: string;
+  school_name: string;
+  chapters: { id: string; title: string; subject: string | null }[];
+}
+
+/** What a question is narrowed to; everything optional, {} searches all. */
+export interface Topic {
+  class_id?: string;
+  subject?: string;
+  document_id?: string;
 }
 
 export interface ChatSession {

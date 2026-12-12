@@ -3,10 +3,10 @@
 (constitution rule 4). Fusion happens in app/retrieval/."""
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import bindparam, text
+from sqlalchemy import TextClause, bindparam, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import EMBEDDING_DIM
@@ -19,6 +19,11 @@ class SearchScope:
 
     owner_id: uuid.UUID
     class_ids: tuple[uuid.UUID, ...] = ()
+    # Only these documents, still within the scope above; None means all (spec 017, ADR 0022).
+    document_ids: tuple[uuid.UUID, ...] | None = None
+
+    def narrowed(self, document_ids: tuple[uuid.UUID, ...]) -> "SearchScope":
+        return replace(self, document_ids=document_ids)
 
 
 @dataclass(frozen=True)
@@ -35,10 +40,10 @@ class ChunkHit:
 
 # `|||` is pg_search's match-any-term operator. The query runs against title, heading and
 # content; pdb.score() is the BM25 score of the whole row.
-# User input is only ever a bind parameter (:q, :owner_id, :class_ids, :k, :qvec).
+# User input is only ever a bind parameter (:q, :owner_id, :class_ids, :document_ids, :k, :qvec).
 # Scope (ADR 0020): the user's own chunks, or their classes' materials. An empty :class_ids
 # array matches nothing, so the scope is then just the owner. Same filter in both branches.
-_BM25_SQL = text("""
+_BM25 = """
     SELECT c.id, c.document_id, d.filename, c.title, c.heading_path, c.content, c.page_number,
            pdb.score(c.id) AS score
     FROM chunks c
@@ -48,10 +53,10 @@ _BM25_SQL = text("""
       AND c.is_current
     ORDER BY score DESC
     LIMIT :k
-""")
+"""
 
 # Must order by the plain column so chunks_embedding_hnsw_idx is used.
-_VECTOR_SQL = text("""
+_VECTOR = """
     SELECT c.id, c.document_id, d.filename, c.title, c.heading_path, c.content, c.page_number,
            1 - (c.embedding <=> :qvec) AS score
     FROM chunks c
@@ -61,7 +66,22 @@ _VECTOR_SQL = text("""
       AND c.embedding_model = :model  -- vectors of different models aren't comparable
     ORDER BY c.embedding <=> :qvec
     LIMIT :k
-""").bindparams(bindparam("qvec", type_=Vector(EMBEDDING_DIM)))
+"""
+
+# A picked class, subject or chapter (spec 017) adds one filter at the same place in both
+# branches: inside the scan, before ranking. Without a pick the queries are exactly as above.
+_CURRENT = "AND c.is_current"
+_PICKED = "AND c.is_current AND c.document_id = ANY(CAST(:document_ids AS uuid[]))"
+
+
+def _vector_sql(sql: str) -> TextClause:
+    return text(sql).bindparams(bindparam("qvec", type_=Vector(EMBEDDING_DIM)))
+
+
+_BM25_SQL = text(_BM25)
+_BM25_PICKED_SQL = text(_BM25.replace(_CURRENT, _PICKED))
+_VECTOR_SQL = _vector_sql(_VECTOR)
+_VECTOR_PICKED_SQL = _vector_sql(_VECTOR.replace(_CURRENT, _PICKED))
 
 
 class SearchRepository:
@@ -71,7 +91,8 @@ class SearchRepository:
     async def bm25(self, scope: SearchScope, query: str, k: int) -> list[ChunkHit]:
         if not query.strip():
             return []
-        rows = await self.session.execute(_BM25_SQL, {"q": query, **_scope_params(scope), "k": k})
+        sql = _BM25_SQL if scope.document_ids is None else _BM25_PICKED_SQL
+        rows = await self.session.execute(sql, {"q": query, **_scope_params(scope), "k": k})
         return [ChunkHit(*row) for row in rows.all()]
 
     async def vector(
@@ -82,11 +103,15 @@ class SearchRepository:
         # SET LOCAL lasts until the end of the current transaction only.
         await self.session.execute(text(f"SET LOCAL hnsw.ef_search = {int(HNSW_EF_SEARCH)}"))
         await self.session.execute(text(f"SET LOCAL hnsw.iterative_scan = {HNSW_ITERATIVE_SCAN}"))
+        sql = _VECTOR_SQL if scope.document_ids is None else _VECTOR_PICKED_SQL
         rows = await self.session.execute(
-            _VECTOR_SQL, {"qvec": qvec, **_scope_params(scope), "k": k, "model": model}
+            sql, {"qvec": qvec, **_scope_params(scope), "k": k, "model": model}
         )
         return [ChunkHit(*row) for row in rows.all()]
 
 
 def _scope_params(scope: SearchScope) -> dict[str, object]:
-    return {"owner_id": scope.owner_id, "class_ids": list(scope.class_ids)}
+    params: dict[str, object] = {"owner_id": scope.owner_id, "class_ids": list(scope.class_ids)}
+    if scope.document_ids is not None:
+        params["document_ids"] = list(scope.document_ids)
+    return params

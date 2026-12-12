@@ -1,11 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
-import { BookOpen } from "lucide-react";
+import { BookOpen, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { useAuth } from "../auth/AuthProvider";
 import { api } from "../lib/api";
 import { flatten, useLoadMore, usePagedList } from "../lib/paging";
 import { SEARCHABLE_KEY } from "../lib/queryKeys";
 import type { DocumentItem, SchoolClass, Searchable } from "../lib/types";
+import { DeleteDocumentDialog } from "./DeleteDocumentDialog";
 import { StatusBadge } from "./DocumentStatus";
 import { DocumentViewer } from "./DocumentViewer";
 import { Spinner } from "./ui";
@@ -14,6 +15,9 @@ import { Spinner } from "./ui";
 export function ClassMaterials() {
   const classes = useMyClasses();
   const [viewing, setViewing] = useState<DocumentItem | null>(null);
+  const [deleting, setDeleting] = useState<DocumentItem | null>(null);
+  const { user } = useAuth();
+  const staff = user !== null && user.role !== "student"; // only they may delete (spec 017 AC-7)
   if (classes.length === 0) return null;
   return (
     <section className="mt-8" aria-labelledby="class-materials">
@@ -23,15 +27,26 @@ export function ClassMaterials() {
       <p className="mt-1 text-sm text-ink-2">Shared by your teachers. Every study session searches these too.</p>
       <div className="mt-4 space-y-4">
         {classes.map((c) => (
-          <ClassList key={c.id} schoolClass={c} onView={setViewing} showSchool={classes.length > 1} />
+          <ClassList key={c.id} schoolClass={c} onView={setViewing} onDelete={staff ? setDeleting : undefined} showSchool={classes.length > 1} />
         ))}
       </div>
       <DocumentViewer doc={viewing} onClose={() => setViewing(null)} />
+      <DeleteDocumentDialog doc={deleting} onClose={() => setDeleting(null)} />
     </section>
   );
 }
 
-function ClassList({ schoolClass, onView, showSchool }: { schoolClass: SchoolClass; onView: (d: DocumentItem) => void; showSchool: boolean }) {
+function ClassList({
+  schoolClass,
+  onView,
+  onDelete,
+  showSchool,
+}: {
+  schoolClass: SchoolClass;
+  onView: (d: DocumentItem) => void;
+  onDelete?: (d: DocumentItem) => void;
+  showSchool: boolean;
+}) {
   const { list, sentinel, items } = useClassDocuments(schoolClass.id);
   return (
     <div className="overflow-hidden rounded-2xl border border-line bg-surface shadow-soft">
@@ -54,12 +69,27 @@ function ClassList({ schoolClass, onView, showSchool }: { schoolClass: SchoolCla
                 {d.title || d.filename}
               </button>
               {d.status !== "indexed" && <StatusBadge status={d.status} />}
+              {onDelete && <DeleteButton filename={d.filename} onClick={() => onDelete(d)} />}
             </li>
           ))}
         </ul>
       )}
       <div ref={sentinel} />
     </div>
+  );
+}
+
+export function DeleteButton({ filename, onClick }: { filename: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={`Delete ${filename}`}
+      title={`Delete ${filename}`}
+      className="grid size-10 shrink-0 place-items-center rounded-lg text-ink-3 transition hover:bg-danger-soft hover:text-danger-ink md:size-8"
+    >
+      <Trash2 className="size-4" />
+    </button>
   );
 }
 

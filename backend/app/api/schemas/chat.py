@@ -44,8 +44,17 @@ class ChatSessionDetail(ChatSessionOut):
     messages: list[ChatMessageOut]
 
 
+class TopicIn(BaseModel):
+    """Narrow one question to a class, a subject and/or one file; all optional (spec 017)."""
+
+    class_id: uuid.UUID | None = None
+    subject: str | None = Field(default=None, max_length=80)
+    document_id: uuid.UUID | None = None
+
+
 class ChatMessageIn(BaseModel):
     content: str = Field(min_length=1, max_length=8000)
+    topic: TopicIn | None = None
 
 
 class UsageTotalOut(BaseModel):

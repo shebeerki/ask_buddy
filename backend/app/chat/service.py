@@ -15,8 +15,10 @@ from app.access import search_scope_for
 from app.chat.prompt import (
     NO_DOCUMENTS_REPLY,
     NOTHING_FOUND_REPLY,
+    NOTHING_IN_TOPIC_REPLY,
     PROCESSING_REPLY,
     SYSTEM_PROMPT,
+    TOPIC_EMPTY_REPLY,
     build_messages,
     history_window_start,
     retrieval_query,
@@ -26,7 +28,7 @@ from app.chat.prompt import (
 from app.config import settings
 from app.db.models import DocumentStatus, LlmUsage, MessageRole, MessageStatus, UsageKind
 from app.db.repositories.chat import ChatRepository
-from app.db.repositories.documents import DocumentRepository
+from app.db.repositories.documents import DocumentRepository, Topic
 from app.db.repositories.usage import UsageRepository
 from app.llm.chat import ChatModel, ChatUsage
 from app.llm.embeddings import Embedder, EmbeddingError
@@ -58,10 +60,14 @@ class ChatService:
         self.retriever = HybridRetriever(embedder, session_factory)
 
     async def answer(
-        self, user_id: uuid.UUID, session_id: uuid.UUID, question: str
+        self,
+        user_id: uuid.UUID,
+        session_id: uuid.UUID,
+        question: str,
+        topic: Topic = Topic(),  # noqa: B008  # frozen dataclass, safe to share
     ) -> AsyncIterator[ChatEvent]:
         """Events, in order: `user_message`, `sources`, `delta`* (answer text as generated),
-        then `done` or `error`."""
+        then `done` or `error`. `topic` narrows what is searched; empty means everything."""
         started = time.perf_counter()
 
         # 1. Save the question and load the context (earlier turns).
@@ -84,6 +90,13 @@ class ChatService:
             # Own uploads plus the user's classes' materials (spec 016, ADR 0020).
             scope = await search_scope_for(session, user_id)
             documents = await DocumentRepository(session).status_counts(scope)
+            if not topic.empty:
+                picked = await DocumentRepository(session).topic_document_ids(scope, topic)
+                scope = scope.narrowed(picked)
+                logger.info(
+                    "question narrowed",
+                    extra={"session_id": str(session_id), "scope_size": len(picked)},
+                )
         yield ChatEvent(
             "user_message", {"id": user_message.id, "session_id": str(session_id), "title": title}
         )
@@ -97,6 +110,13 @@ class ChatService:
             reason = "processing" if busy else "no_documents"
             reply = PROCESSING_REPLY if busy else NO_DOCUMENTS_REPLY
             async for event in self._fixed_reply(session_id, reply, reason, sources_sent=False):
+                yield event
+            return
+
+        if scope.document_ids == ():  # a pick that matches no ready file (spec 017 AC-6)
+            async for event in self._fixed_reply(
+                session_id, TOPIC_EMPTY_REPLY, "topic_empty", sources_sent=False
+            ):
                 yield event
             return
 
@@ -121,8 +141,9 @@ class ChatService:
             )
         )
         if not retrieval.chunks:
+            reply = NOTHING_FOUND_REPLY if topic.empty else NOTHING_IN_TOPIC_REPLY
             async for event in self._fixed_reply(
-                session_id, NOTHING_FOUND_REPLY, "nothing_found", sources_sent=True
+                session_id, reply, "nothing_found", sources_sent=True
             ):
                 yield event
             return

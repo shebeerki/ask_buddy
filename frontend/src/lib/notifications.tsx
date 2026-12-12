@@ -212,4 +212,6 @@ export function removeDocument(queryClient: QueryClient, documentId: string) {
       : old,
   );
   void queryClient.invalidateQueries({ queryKey: ["documents"] });
+  void queryClient.invalidateQueries({ queryKey: ["classes"] }); // upload counts and file lists
+  void queryClient.invalidateQueries({ queryKey: ["class-documents"] });
 }

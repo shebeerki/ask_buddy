@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.db.models import Document, DocumentStatus
 
@@ -44,15 +44,35 @@ class SearchableOut(BaseModel):
     total: int
 
 
+class ChapterOut(BaseModel):
+    """One ready file of a class: what people pick as a chapter (spec 017)."""
+
+    id: uuid.UUID
+    title: str
+    subject: str | None
+
+
+class ClassTopicsOut(BaseModel):
+    class_id: uuid.UUID
+    grade_name: str
+    school_name: str
+    chapters: list[ChapterOut]
+
+
 class BatchOut(BaseModel):
     id: uuid.UUID
     class_id: uuid.UUID
     name: str
+    subject: str | None
     uploaded_by: uuid.UUID | None
     uploader_email: str | None
     created_at: datetime
     counts: dict[str, int]
     total: int
+
+
+class BatchUpdate(BaseModel):
+    subject: str | None = Field(max_length=80)  # null or blank clears it
 
 
 class BatchDetail(BatchOut):

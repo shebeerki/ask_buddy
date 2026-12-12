@@ -11,7 +11,14 @@ from fastapi import APIRouter, BackgroundTasks, File, HTTPException, Query, Uplo
 from fastapi.responses import FileResponse, JSONResponse
 
 from app.access import search_scope
-from app.api.schemas.documents import DocumentList, DocumentOut, SearchableOut, document_out
+from app.api.schemas.documents import (
+    ChapterOut,
+    ClassTopicsOut,
+    DocumentList,
+    DocumentOut,
+    SearchableOut,
+    document_out,
+)
 from app.db.models import Document
 from app.db.repositories.documents import DocumentRepository
 from app.dependencies import ApprovedUser, SessionDep, TeacherUser
@@ -102,6 +109,27 @@ async def searchable_documents(user: ApprovedUser, session: SessionDep) -> Searc
         await search_scope(session, user)
     )
     return SearchableOut(own=own, class_materials=shared, total=own + shared)
+
+
+@router.get("/topics")
+async def document_topics(user: ApprovedUser, session: SessionDep) -> list[ClassTopicsOut]:
+    """What a question can be narrowed to: the ready files of each class this user searches,
+    with their subjects (spec 017 AC-3). Declared before `/{document_id}`."""
+    classes: dict[uuid.UUID, ClassTopicsOut] = {}
+    scope = await search_scope(session, user)
+    for t in await DocumentRepository(session).topic_documents(scope):
+        topics = classes.setdefault(
+            t.class_id,
+            ClassTopicsOut(
+                class_id=t.class_id,
+                grade_name=t.grade_name,
+                school_name=t.school_name,
+                chapters=[],
+            ),
+        )
+        title = t.document.title or t.document.filename
+        topics.chapters.append(ChapterOut(id=t.document.id, title=title, subject=t.subject))
+    return list(classes.values())
 
 
 @router.get("/{document_id}", responses={404: {}})

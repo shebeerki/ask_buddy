@@ -42,6 +42,7 @@ Loaded when working in `backend/`. Root rules in `../CLAUDE.md` still apply.
 
 - Every query on user data takes the owner (`owner_id` / `user_id`) as a parameter (ADR 0003).
   Searches and document reads take a `SearchScope` (owner plus the user's classes, ADR 0020).
+  A picked class, subject or chapter only narrows it: `scope.narrowed(ids)` (ADR 0022).
 - Routes use `ApprovedUser`, `TeacherUser` or `AdminUser`; only `/auth/*` uses `CurrentUser`
   (pending and rejected accounts can sign in but nothing else, ADR 0019).
 - Streaming endpoints open their own sessions with `SessionFactory()`; the request session is

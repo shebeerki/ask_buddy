@@ -37,11 +37,18 @@ class MaterialsService:
         self.schools = SchoolRepository(session)
 
     async def upload_batch(
-        self, user: User, class_id: uuid.UUID, name: str, files: list[UploadFile]
+        self,
+        user: User,
+        class_id: uuid.UUID,
+        name: str,
+        files: list[UploadFile],
+        subject: str | None = None,
     ) -> tuple[UploadBatch, list[BatchFile]]:
         """Save every acceptable file as a pending class document. Commits once at the end;
         the caller queues processing for each accepted document."""
-        batch = await self.schools.create_batch(class_id, user.id, name)
+        batch = await self.schools.create_batch(
+            class_id, user.id, name, await self.schools.subject_for(class_id, subject)
+        )
         results: list[BatchFile] = []
         received_paths = []
         seen: dict[str, str] = {}  # content hash -> file name, for duplicates inside the batch

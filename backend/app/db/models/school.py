@@ -137,3 +137,4 @@ class UploadBatch(CreatedAtMixin, Base):
         ForeignKey("users.id", ondelete="SET NULL")
     )
     name: Mapped[str] = mapped_column(Text)
+    subject: Mapped[str | None] = mapped_column(Text)  # what it is for (spec 017, ADR 0022)

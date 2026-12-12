@@ -24,6 +24,7 @@ from app.api.schemas.chat import (
 from app.chat.service import ChatService
 from app.db.models import ChatSession
 from app.db.repositories.chat import ChatRepository
+from app.db.repositories.documents import Topic
 from app.db.repositories.usage import UsageRepository
 from app.db.session import SessionFactory
 from app.dependencies import ApprovedUser, SessionDep
@@ -115,7 +116,8 @@ async def send_message(
 ) -> AsyncIterable[ServerSentEvent]:
     """Events: `user_message`, `sources`, `delta` (repeated), then `done` or `error`."""
     service = ChatService(get_embedder(), get_chat_model(), SessionFactory)
-    async for event in service.answer(user.id, chat.id, body.content.strip()):
+    topic = Topic(**body.topic.model_dump()) if body.topic else Topic()
+    async for event in service.answer(user.id, chat.id, body.content.strip(), topic):
         yield ServerSentEvent(data=event.data, event=event.event)
 
 

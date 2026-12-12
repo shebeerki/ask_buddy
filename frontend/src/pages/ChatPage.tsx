@@ -22,12 +22,14 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type ReactNode,
 } from "react";
 import Markdown, { type Components } from "react-markdown";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useAuth } from "../auth/AuthProvider";
 import remarkGfm from "remark-gfm";
 import { useMyClasses, useSearchable } from "../components/ClassMaterials";
+import { TopicPicker, useTopicScope, useTopics } from "../components/TopicPicker";
 import { DocumentViewer, type CitedPassage, type ViewerDoc } from "../components/DocumentViewer";
 import { Alert, Spinner } from "../components/ui";
 import { ApiError, api } from "../lib/api";
@@ -42,6 +44,7 @@ import {
   type ChatSessionList,
   type Searchable,
   type Source,
+  type Topic,
   type TurnUsage,
 } from "../lib/types";
 
@@ -57,7 +60,7 @@ interface UiMessage {
   reason?: FixedReason; // a fixed reply: why there was no answer (spec 003 AC-8a, spec 013)
 }
 
-type FixedReason = "no_documents" | "processing" | "nothing_found";
+type FixedReason = "no_documents" | "processing" | "nothing_found" | "topic_empty";
 
 const SUGGESTIONS = [
   "Summarise the key ideas",
@@ -161,7 +164,12 @@ export default function ChatPage() {
     setMessages((prev) => prev.map((m) => (m.key === key ? { ...m, ...patch(m) } : m)));
   }, []);
 
-  async function send(text: string) {
+  // What the next question is narrowed to (spec 017). Optional; stays picked until changed.
+  const topics = useTopics();
+  const [topic, setTopic] = useState<Topic>({});
+  const topicScope = useTopicScope(topics, topic);
+
+  async function send(text: string, within: Topic = topicScope.effective) {
     const question = text.trim();
     if (!question || streaming) return;
     stickToBottom.current = true;
@@ -198,6 +206,7 @@ export default function ChatPage() {
       await streamChat(
         id,
         question,
+        within,
         (ev) => {
           switch (ev.event) {
             case "user_message":
@@ -270,7 +279,7 @@ export default function ChatPage() {
     <OpenDocument.Provider value={setViewing}>
     <div className="relative flex min-h-0 flex-1">
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-      {staff && <TestModeBar admin={user?.role === "admin"} />}
+      {staff && <TestModeBar admin={user?.role === "admin"} narrowed={topicScope.narrowed} />}
       <div
         ref={scrollRef}
         onScroll={(e) => {
@@ -291,7 +300,9 @@ export default function ChatPage() {
               firstName={firstName}
               searchable={searchable}
               noDocuments={noDocuments}
-              onPick={send}
+              onPick={(q) => void send(q)}
+              hasTopics={topics.length > 0}
+              narrowed={topicScope.narrowed}
               staff={staff}
             />
           )}
@@ -317,6 +328,16 @@ export default function ChatPage() {
                         }
                       : undefined
                   }
+                  // Nothing in the picked topic: ask all the materials instead (spec 017 AC-6).
+                  onSearchAll={
+                    (m.reason === "topic_empty" || m.reason === "nothing_found") && topicScope.narrowed && !streaming
+                      ? () => {
+                          const q = questionBefore(m.key);
+                          setTopic({});
+                          if (q) void send(q, {});
+                        }
+                      : undefined
+                  }
                 />
               ),
             )}
@@ -326,7 +347,9 @@ export default function ChatPage() {
 
       <Composer
         streaming={streaming}
-        onSend={send}
+        onSend={(q) => void send(q)}
+        topicPicker={<TopicPicker topics={topics} scope={topicScope} onChange={setTopic} />}
+        topicCount={topicScope.narrowed ? topicScope.count : null}
         onStop={() => abortRef.current?.abort()}
         placeholder={staff ? "Try a question your students might ask…" : "Ask anything about your class materials…"}
         searchable={searchable}
@@ -349,7 +372,7 @@ export default function ChatPage() {
 }
 
 /** Tells a teacher or admin that this chat is for trying out materials (spec 016 AC-30). */
-function TestModeBar({ admin }: { admin: boolean }) {
+function TestModeBar({ admin, narrowed }: { admin: boolean; narrowed: boolean }) {
   const grades = useMyClasses().map((c) => c.grade_name);
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line bg-lavender-soft px-4 py-2 text-xs text-lavender-ink lg:rounded-t-3xl">
@@ -357,7 +380,7 @@ function TestModeBar({ admin }: { admin: boolean }) {
         <FlaskConical className="size-3.5" aria-hidden /> {admin ? "Admin test mode" : "Teacher test mode"}
       </span>
       <span>
-        {admin ? "Searches the files you uploaded." : grades.length > 0 ? `Searches ${grades.join(", ")} materials.` : ""} Students can't see
+        {narrowed ? "Searches only the topic picked below." : admin ? "Searches the files you uploaded." : grades.length > 0 ? `Searches ${grades.join(", ")} materials.` : ""} Students can't see
         this chat.
       </span>
       <Link to={UPLOAD_PATH} className="ml-auto inline-flex items-center gap-1 font-semibold hover:underline">
@@ -379,12 +402,16 @@ function EmptyState({
   searchable,
   noDocuments,
   staff,
+  hasTopics,
+  narrowed,
   onPick,
 }: {
   firstName: string | null;
   searchable: Searchable | undefined;
   noDocuments: boolean;
   staff: boolean;
+  hasTopics: boolean;
+  narrowed: boolean;
   onPick: (q: string) => void;
 }) {
   const searched = searchedParts(searchable);
@@ -397,8 +424,9 @@ function EmptyState({
         {staff ? "Test your materials" : firstName ? `Hi ${firstName}, what are we studying?` : "What are we studying today?"}
       </h1>
       <p className="mt-3 max-w-xl text-ink-2">
-        {searched && `Searching ${searched}. `}
+        {narrowed ? "Searching only the topic you picked below. " : searched && `Searching ${searched}. `}
         {staff ? "Ask what a student might ask, and check the answer and its sources." : "Answers come only from your class materials, with sources you can check."}
+        {hasTopics && !narrowed && " To narrow it, pick a subject or chapter below. If you don't, everything is searched."}
       </p>
       {noDocuments ? (
         <div className="mt-8 rounded-3xl border border-line bg-canvas p-6">
@@ -446,10 +474,12 @@ function AssistantMessage({
   message,
   staff,
   onRetry,
+  onSearchAll,
 }: {
   message: UiMessage;
   staff: boolean;
   onRetry?: () => void;
+  onSearchAll?: () => void;
 }) {
   const [highlight, setHighlight] = useState<number | null>(null);
   const waiting = message.streaming && !message.content;
@@ -534,6 +564,15 @@ function AssistantMessage({
               >
                 <Upload className="size-4" aria-hidden /> Upload class materials
               </Link>
+            )}
+            {onSearchAll && (
+              <button
+                type="button"
+                onClick={onSearchAll}
+                className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 py-2 text-sm font-semibold text-ink transition hover:bg-surface-2"
+              >
+                <Layers className="size-4" aria-hidden /> Search all materials
+              </button>
             )}
             {onRetry && (
               <button
@@ -625,12 +664,16 @@ function Composer({
   onStop,
   placeholder,
   searchable,
+  topicPicker,
+  topicCount,
 }: {
   streaming: boolean;
   onSend: (text: string) => void;
   onStop: () => void;
   placeholder: string;
   searchable: Searchable | undefined;
+  topicPicker: ReactNode;
+  topicCount: number | null; // files in the picked topic; null when nothing is picked
 }) {
   const [text, setText] = useState("");
   const searched = searchedParts(searchable);
@@ -659,16 +702,17 @@ function Composer({
   return (
     <div className="bg-gradient-to-t from-surface via-surface to-transparent px-3 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-5">
       <div className="mx-auto max-w-3xl 2xl:max-w-4xl">
-        {/* What this question will search (spec 015 AC-5). Topics (spec 014) narrow it. */}
-        <div className="mb-2 flex">
+        {/* What this question will search (spec 015 AC-5), and the optional topic (spec 017). */}
+        <div className="mb-2 flex flex-wrap items-center gap-1.5">
           <Link
             to="/documents"
             className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-ink-2 transition hover:bg-surface-2 hover:text-ink"
             title={`${searched ? `Searching ${searched}` : "Searches class materials once they are ready"}. Open the Library.`}
           >
             <Layers className="size-3.5" aria-hidden />
-            {searchable ? `All documents · ${searchable.total}` : "All documents"}
+            {topicCount !== null ? `Searching ${topicCount} file${topicCount === 1 ? "" : "s"}` : searchable ? `All documents · ${searchable.total}` : "All documents"}
           </Link>
+          {topicPicker}
         </div>
         <div className="flex items-end gap-1.5 rounded-[1.75rem] border border-line-strong/70 bg-canvas p-2 transition focus-within:border-ink-3 focus-within:bg-surface">
           <textarea

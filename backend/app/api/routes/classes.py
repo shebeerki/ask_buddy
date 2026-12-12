@@ -26,6 +26,7 @@ from app.api.schemas.documents import (
     BatchDetail,
     BatchFileResult,
     BatchOut,
+    BatchUpdate,
     BatchUploadOut,
     DocumentOut,
     document_out,
@@ -57,6 +58,7 @@ def _batch_out(b: BatchWithCounts) -> BatchOut:
         id=b.batch.id,
         class_id=b.batch.class_id,
         name=b.batch.name,
+        subject=b.batch.subject,
         uploaded_by=b.batch.uploaded_by,
         uploader_email=b.uploader_email,
         created_at=b.batch.created_at,
@@ -138,6 +140,7 @@ async def upload_batch(
     background: BackgroundTasks,
     name: Annotated[str, Form(min_length=1, max_length=160)],
     files: Annotated[list[UploadFile], File()],
+    subject: Annotated[str | None, Form(max_length=80)] = None,
 ) -> BatchUploadOut:
     """AC-13: up to MAX_BATCH_FILES files as one named batch; each file is accepted or
     rejected on its own, and accepted ones are reviewed and indexed like any upload."""
@@ -150,7 +153,7 @@ async def upload_batch(
             f"Upload at most {settings.MAX_BATCH_FILES} files at a time.",
         )
     batch, results = await MaterialsService(session).upload_batch(
-        user, class_id, name.strip(), files
+        user, class_id, name.strip(), files, subject
     )
     ingestion = IngestionService(get_embedder())
     for result in results:
@@ -208,6 +211,23 @@ async def get_batch(batch_id: uuid.UUID, user: TeacherUser, session: SessionDep)
         **out.model_dump(),
         documents=[document_out(d.document, d.chunk_count) for d in documents],
     )
+
+
+@router.patch("/batches/{batch_id}", responses={404: {}})
+async def update_batch(
+    batch_id: uuid.UUID, body: BatchUpdate, user: TeacherUser, session: SessionDep
+) -> BatchOut:
+    """Change or clear an upload's subject (spec 017 AC-2). No re-indexing is needed."""
+    repo = SchoolRepository(session)
+    batch = await repo.get_batch(batch_id)
+    if batch is None or not await can_manage_class(session, user, batch.class_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Batch not found.")
+    batch.subject = await repo.subject_for(batch.class_id, body.subject)
+    await session.commit()
+    await session.refresh(batch)
+    uploader = await UserRepository(session).get(batch.uploaded_by) if batch.uploaded_by else None
+    counts = (await repo.batch_counts([batch.id])).get(batch.id, {})
+    return _batch_out(BatchWithCounts(batch, uploader.email if uploader else None, counts))
 
 
 @router.get("/classes/{class_id}/documents", responses={404: {}})

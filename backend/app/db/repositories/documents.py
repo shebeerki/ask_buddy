@@ -36,6 +36,30 @@ def readable(scope: SearchScope) -> ColumnElement[bool]:
 
 
 @dataclass(frozen=True)
+class Topic:
+    """What a question is narrowed to; every part is optional (spec 017)."""
+
+    class_id: uuid.UUID | None = None
+    subject: str | None = None
+    document_id: uuid.UUID | None = None
+
+    @property
+    def empty(self) -> bool:
+        return self.class_id is None and not self.subject and self.document_id is None
+
+
+@dataclass(frozen=True)
+class TopicDocument:
+    """A ready class file with what the pickers show about it."""
+
+    document: Document
+    subject: str | None
+    class_id: uuid.UUID
+    grade_name: str
+    school_name: str
+
+
+@dataclass(frozen=True)
 class DocumentWithCount:
     document: Document
     chunk_count: int
@@ -154,6 +178,40 @@ class DocumentRepository:
         )
         counts = {bool(personal): int(count) for personal, count in rows.all()}
         return counts.get(True, 0), counts.get(False, 0)
+
+    async def topic_document_ids(self, scope: SearchScope, topic: Topic) -> tuple[uuid.UUID, ...]:
+        """The ready documents a pick means, within the scope: a pick can't widen it (AC-5)."""
+        stmt = (
+            select(Document.id)
+            .outerjoin(UploadBatch, UploadBatch.id == Document.batch_id)
+            .where(readable(scope), Document.status == DocumentStatus.indexed.value)
+        )
+        if topic.class_id is not None:
+            stmt = stmt.where(Document.class_id == topic.class_id)
+        if topic.subject:
+            stmt = stmt.where(func.lower(UploadBatch.subject) == func.lower(topic.subject))
+        if topic.document_id is not None:
+            stmt = stmt.where(Document.id == topic.document_id)
+        return tuple((await self.session.execute(stmt)).scalars().all())
+
+    async def topic_documents(self, scope: SearchScope) -> list[TopicDocument]:
+        """Every ready class file in the scope, by school and grade, then in upload order."""
+        rows = await self.session.execute(
+            select(Document, UploadBatch.subject, SchoolClass.id, GradeLevel.name, School.name)
+            .join(SchoolClass, SchoolClass.id == Document.class_id)
+            .join(GradeLevel, GradeLevel.id == SchoolClass.grade_level_id)
+            .join(School, School.id == SchoolClass.school_id)
+            .outerjoin(UploadBatch, UploadBatch.id == Document.batch_id)
+            .where(readable(scope), Document.status == DocumentStatus.indexed.value)
+            .order_by(
+                School.name,
+                GradeLevel.sort_order,
+                UploadBatch.created_at,
+                Document.batch_position,
+                Document.id,
+            )
+        )
+        return [TopicDocument(*row) for row in rows.all()]
 
     async def get_by_hash(
         self, owner_id: uuid.UUID, content_hash: str, class_id: uuid.UUID | None = None

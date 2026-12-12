@@ -188,13 +188,30 @@ class SchoolRepository:
     # --- batches
 
     async def create_batch(
-        self, class_id: uuid.UUID, uploaded_by: uuid.UUID, name: str
+        self, class_id: uuid.UUID, uploaded_by: uuid.UUID, name: str, subject: str | None = None
     ) -> UploadBatch:
-        batch = UploadBatch(class_id=class_id, uploaded_by=uploaded_by, name=name)
+        batch = UploadBatch(class_id=class_id, uploaded_by=uploaded_by, name=name, subject=subject)
         self.session.add(batch)
         await self.session.flush()
         await self.session.refresh(batch)
         return batch
+
+    async def subject_for(self, class_id: uuid.UUID, subject: str | None) -> str | None:
+        """The subject to store: spaces tidied, and spelled as the class already spells it, so
+        "science" and "Science" stay one subject (spec 017 AC-1). None when blank."""
+        wanted = " ".join((subject or "").split())
+        if not wanted:
+            return None
+        existing = await self.session.execute(
+            select(UploadBatch.subject)
+            .where(
+                UploadBatch.class_id == class_id,
+                func.lower(UploadBatch.subject) == func.lower(wanted),
+            )
+            .order_by(UploadBatch.created_at, UploadBatch.id)
+            .limit(1)
+        )
+        return existing.scalar_one_or_none() or wanted
 
     async def get_batch(self, batch_id: uuid.UUID) -> UploadBatch | None:
         return await self.session.get(UploadBatch, batch_id)

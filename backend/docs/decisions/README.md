@@ -33,4 +33,5 @@ or after their code; 0012, 0014 and 0015 record choices the owner made in conver
 | 0019 | [Three roles on the user row, with an approval chain](0019-roles-and-approval-chain.md) | Accepted | 2026-12-11 | 016 |
 | 0020 | [Class materials are searched through a class id on every chunk](0020-class-materials-in-search-sql.md) | Accepted | 2026-12-11 | 016 |
 | 0021 | [Review uploads with a model before indexing; hold flagged files, fail closed](0021-content-review-before-indexing.md) | Accepted | 2026-12-11 | 016 |
+| 0022 | [Subject lives on the upload; a picked topic becomes a document list in the search SQL](0022-subject-on-batch-scope-as-document-list.md) | Accepted | 2026-12-12 | 017 |
 | 0016 | [Guardrails as deterministic checks around the model](0016-deterministic-guardrails.md) | Proposed (branches, not merged) | 2026-12-07 | 010, 011 |

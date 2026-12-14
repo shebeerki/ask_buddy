@@ -6,7 +6,11 @@ import { API_URL, ApiError, authHeaders, detailOf } from "./api";
 import type { Source, Topic, TurnUsage } from "./types";
 
 export type ChatStreamEvent =
-  | { event: "user_message"; data: { id: number; session_id: string; title: string } }
+  | {
+      event: "user_message";
+      // content: the question as stored after the input guardrails (spec 010); guardrails: what they did.
+      data: { id: number; session_id: string; title: string; content?: string; guardrails?: string[] };
+    }
   | { event: "sources"; data: { sources: Source[] } }
   | { event: "delta"; data: { text: string } }
   // usage is null when the reply didn't come from the model (no documents or no passages found).

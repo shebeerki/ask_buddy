@@ -46,7 +46,8 @@ ADRs, checking the ACs by hand and closing test gaps. Don't do this for new feat
 | 007 | [Prompt caching for chat history](007-prompt-caching/spec.md) | In progress | 0011 | Real-API check (T5); accept ADR 0011 |
 | 008 | [Run AskBuddy on Railway](008-railway-deployment/spec.md) | In progress (backfilled) | 0012 | Deploy and check on Railway (volumes!); dev stack check |
 | 009 | [Open the cited document from an answer](009-open-cited-document/spec.md) | In progress | — | Check by hand (T3) |
-| 010–011 | Input and output guardrails | On branches `feat/input-guardrails`, `feat/output-guardrails` | 0016 | Review and merge |
+| 010 | [Input guardrails for chat questions](010-input-guardrails/spec.md) | In progress | 0016 | Merged into main 2026-12-14 (brought up to date with 016–019); check by hand; accept ADR 0016 |
+| 011 | Output guardrails for chat answers | On branch `feat/output-guardrails` | 0016 | Review and merge |
 | 012 | [Responsive layout for phones, tablets and large screens](012-responsive-ui/spec.md) | In progress | — | Check on a real phone (iOS Safari, Android Chrome) |
 | 013 | [Upload documents from the chat](013-upload-from-chat/spec.md) | Superseded by 016 | 0015 | — (016 AC-28, AC-29 removed chat uploads) |
 | 014 | [Topics, with chats that search only the topic's documents](014-topics/spec.md) | Approved | 0017, 0018 | Accept ADR 0018 (T0), then T1 |

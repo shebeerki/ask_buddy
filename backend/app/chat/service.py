@@ -65,6 +65,8 @@ class ChatService:
         session_id: uuid.UUID,
         question: str,
         topic: Topic = Topic(),  # noqa: B008  # frozen dataclass, safe to share
+        *,
+        flags: list[str] | None = None,
     ) -> AsyncIterator[ChatEvent]:
         """Events, in order: `user_message`, `sources`, `delta`* (answer text as generated),
         then `done` or `error`. `topic` narrows what is searched; empty means everything."""
@@ -98,7 +100,15 @@ class ChatService:
                     extra={"session_id": str(session_id), "scope_size": len(picked)},
                 )
         yield ChatEvent(
-            "user_message", {"id": user_message.id, "session_id": str(session_id), "title": title}
+            "user_message",
+            {
+                "id": user_message.id,
+                "session_id": str(session_id),
+                "title": title,
+                # The question as stored after the input guardrails (spec 010), and what they did.
+                "content": question,
+                "guardrails": flags or [],
+            },
         )
 
         # Nothing to search yet: answer without the model, so it can't fall back on general

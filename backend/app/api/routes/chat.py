@@ -4,6 +4,7 @@ Answers stream as Server-Sent Events over the POST response (ADR 0004): each pie
 sent the moment Claude generates it.
 """
 
+import logging
 import uuid
 from collections.abc import AsyncIterable
 from typing import Annotated
@@ -22,15 +23,20 @@ from app.api.schemas.chat import (
     UsageTotalOut,
 )
 from app.chat.service import ChatService
+from app.config import settings
 from app.db.models import ChatSession
 from app.db.repositories.chat import ChatRepository
 from app.db.repositories.documents import Topic
 from app.db.repositories.usage import UsageRepository
 from app.db.session import SessionFactory
 from app.dependencies import ApprovedUser, SessionDep
+from app.guardrails.input.question import CheckedQuestion, QuestionRejectedError, check_question
+from app.guardrails.input.rate_limit import QuestionRateLimiter, RateLimitedError
 from app.llm.chat import get_chat_model
 from app.llm.embeddings import get_embedder
+from app.notifications.service import redis_client
 
+logger = logging.getLogger(__name__)
 router = APIRouter(tags=["chat"])
 
 
@@ -47,6 +53,42 @@ async def owned_session(
 
 
 OwnedSession = Annotated[ChatSession, Depends(owned_session)]
+
+
+async def guarded_question(
+    body: ChatMessageIn, chat: OwnedSession, user: ApprovedUser
+) -> CheckedQuestion:
+    """Input guardrails (spec 010): rate limit, clean, size, redact, flag. Runs before the
+    stream starts, so a rejection is an ordinary 422 or 429."""
+    limiter = QuestionRateLimiter(
+        redis_client(), settings.CHAT_RATE_LIMIT_PER_MINUTE, settings.CHAT_RATE_LIMIT_PER_DAY
+    )
+    try:
+        await limiter.check(user.id)
+        checked = check_question(body.content, settings.CHAT_MAX_QUESTION_CHARS)
+    except RateLimitedError as exc:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            exc.message,
+            headers={"Retry-After": str(exc.retry_after)},
+        ) from None
+    except QuestionRejectedError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, exc.message) from None
+    if checked.secrets or checked.injection_rules:
+        # Names of what matched only, never the question itself.
+        logger.warning(
+            "input guardrail flagged",
+            extra={
+                "user_id": str(user.id),
+                "session_id": str(chat.id),
+                "secrets": checked.secrets,
+                "injection_rules": checked.injection_rules,
+            },
+        )
+    return checked
+
+
+GuardedQuestion = Annotated[CheckedQuestion, Depends(guarded_question)]
 
 
 @router.get("/chat/sessions")
@@ -112,12 +154,17 @@ async def delete_session(
     responses={404: {}},
 )
 async def send_message(
-    body: ChatMessageIn, chat: OwnedSession, user: ApprovedUser, session_id: uuid.UUID
+    body: ChatMessageIn,
+    chat: OwnedSession,
+    user: ApprovedUser,
+    question: GuardedQuestion,
+    session_id: uuid.UUID,
 ) -> AsyncIterable[ServerSentEvent]:
-    """Events: `user_message`, `sources`, `delta` (repeated), then `done` or `error`."""
+    """Events: `user_message`, `sources`, `delta` (repeated), then `done` or `error`.
+    The question has passed the input guardrails (spec 010) before the stream starts."""
     service = ChatService(get_embedder(), get_chat_model(), SessionFactory)
     topic = Topic(**body.topic.model_dump()) if body.topic else Topic()
-    async for event in service.answer(user.id, chat.id, body.content.strip(), topic):
+    async for event in service.answer(user.id, chat.id, question.text, topic, flags=question.flags):
         yield ServerSentEvent(data=event.data, event=event.event)
 
 

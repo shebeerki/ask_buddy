@@ -8,6 +8,7 @@ import {
   Layers,
   Lightbulb,
   RotateCcw,
+  ShieldCheck,
   Sparkles,
   Square,
   Upload,
@@ -58,6 +59,7 @@ interface UiMessage {
   usage?: TurnUsage;
   error?: string;
   reason?: FixedReason; // a fixed reply: why there was no answer (spec 003 AC-8a, spec 013)
+  notice?: string; // e.g. input guardrails changed what was sent (spec 010)
 }
 
 type FixedReason = "no_documents" | "processing" | "nothing_found" | "topic_empty";
@@ -210,6 +212,13 @@ export default function ChatPage() {
         (ev) => {
           switch (ev.event) {
             case "user_message":
+              if (ev.data.guardrails?.includes("secret_redacted") && ev.data.content !== undefined) {
+                const stored = ev.data.content;
+                updateAssistant(userKey, () => ({
+                  content: stored,
+                  notice: "A key or token was removed before sending, so it isn't shared or stored.",
+                }));
+              }
               queryClient.setQueryData<ChatSessionList>(SESSIONS_KEY, (old) => {
                 const items = old?.items.filter((s) => s.id !== ev.data.session_id) ?? [];
                 const now = new Date().toISOString();
@@ -309,10 +318,16 @@ export default function ChatPage() {
           <div className="space-y-7">
             {messages.map((m) =>
               m.role === "user" ? (
-                <div key={m.key} className="flex animate-rise justify-end">
+                <div key={m.key} className="flex animate-rise flex-col items-end">
                   <div className="max-w-[88%] rounded-3xl rounded-br-lg bg-surface-2 px-4 py-2.5 text-[15px] break-words whitespace-pre-wrap text-ink sm:max-w-[85%]">
                     {m.content}
                   </div>
+                  {m.notice && (
+                    <p className="mt-1 flex max-w-[85%] items-center gap-1 text-[11px] text-ink-3">
+                      <ShieldCheck className="size-3.5 shrink-0" aria-hidden />
+                      {m.notice}
+                    </p>
+                  )}
                 </div>
               ) : (
                 <AssistantMessage

@@ -155,6 +155,11 @@ async def close() -> None:
         state.client = None
 
 
+def redis_client() -> "redis.Redis | None":
+    """The app's shared Redis client (also used for rate limits), or None before startup."""
+    return state.client
+
+
 def get_redis_notifier() -> RedisNotifier | None:
     if state.client is None:
         return None

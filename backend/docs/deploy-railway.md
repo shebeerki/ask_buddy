@@ -100,6 +100,38 @@ backend also creates the `vector` and `pg_search` extensions.
 
 ## 4. After the first deploy
 
+### Create the website admin
+
+Nobody can sign up as an admin (ADR 0019): create the first one with the CLI, inside the running
+backend, so it uses the backend's own database settings and no database port is opened.
+
+```bash
+railway login
+railway link          # pick the project, then the backend service
+railway ssh           # a shell in the running backend container
+/opt/venv/bin/python -m app.cli create-admin --email admin@yourdomain.com --name "Site Admin"
+exit
+```
+
+- It asks for the password (at least 12 characters, not shown) and prints `Created admin …`.
+- Use `/opt/venv/bin/python`, not `python`: the SSH shell resets `PATH`, and the system Python
+  doesn't have the app's packages (`No module named 'sqlalchemy'`). Or run
+  `export PATH=/opt/venv/bin:$PATH` first.
+- An email that already has an account is promoted to admin and keeps its password; add
+  `--reset-password` to set a new one. Run it again with another email for a second admin.
+- `column "role" does not exist`: the deploy predates spec 016; deploy the current `main` first.
+
+Locally (dev database, from `backend/`):
+
+```bash
+uv run python -m app.cli create-admin --email admin@example.com --name "Site Admin"
+```
+
+Then sign in as the admin, add the school and its grades under **Admin → Schools** (this creates
+the classes), and approve teachers under **Admin → People**; teachers approve their students.
+
+### Check the app
+
 - Open `https://<web domain>`: sign up, upload a file, watch it turn Ready.
 - **Google sign-in**: in Google Cloud Console, add
   `https://<web domain>/api/v1/auth/google/callback` as an authorised redirect URI.

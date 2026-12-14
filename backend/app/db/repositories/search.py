@@ -84,6 +84,16 @@ _VECTOR_SQL = _vector_sql(_VECTOR)
 _VECTOR_PICKED_SQL = _vector_sql(_VECTOR.replace(_CURRENT, _PICKED))
 
 
+_BY_IDS_SQL = text("""
+    SELECT c.id, c.document_id, d.filename, c.title, c.heading_path, c.content, c.page_number,
+           0.0 AS score
+    FROM chunks c
+    JOIN documents d ON d.id = c.document_id
+    WHERE c.id = ANY(CAST(:ids AS bigint[]))
+      AND (c.owner_id = :owner_id OR c.class_id = ANY(CAST(:class_ids AS uuid[])))
+""")
+
+
 class SearchRepository:
     def __init__(self, session: AsyncSession):
         self.session = session
@@ -108,6 +118,16 @@ class SearchRepository:
             sql, {"qvec": qvec, **_scope_params(scope), "k": k, "model": model}
         )
         return [ChunkHit(*row) for row in rows.all()]
+
+    async def hits_by_ids(self, scope: SearchScope, ids: list[int]) -> list[ChunkHit]:
+        """Chunks by id, in the order given, limited to `scope` (used by the eval to rebuild
+        the passages an answer was given). Ids outside the scope, or gone, are left out."""
+        if not ids:
+            return []
+        params = {"ids": ids, "owner_id": scope.owner_id, "class_ids": list(scope.class_ids)}
+        rows = await self.session.execute(_BY_IDS_SQL, params)
+        by_id = {hit.chunk_id: hit for hit in (ChunkHit(*row) for row in rows.all())}
+        return [by_id[i] for i in ids if i in by_id]
 
 
 def _scope_params(scope: SearchScope) -> dict[str, object]:

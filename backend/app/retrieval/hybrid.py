@@ -21,6 +21,16 @@ class RankedChunk:
 
 
 @dataclass(frozen=True)
+class Branches:
+    """Both branches' results before fusion, each in its own rank order (used by the eval)."""
+
+    bm25: list[ChunkHit]
+    vector: list[ChunkHit]
+    query_embedding: EmbeddingResult
+    embed_ms: int
+
+
+@dataclass(frozen=True)
 class RetrievalResult:
     chunks: list[RankedChunk]
     query_embedding: EmbeddingResult
@@ -56,7 +66,8 @@ class HybridRetriever:
         self.embedder = embedder
         self.session_factory = session_factory
 
-    async def retrieve(self, scope: SearchScope, query: str) -> RetrievalResult:
+    async def branches(self, scope: SearchScope, query: str) -> Branches:
+        """The top `RETRIEVAL_CANDIDATES` of each branch, both filtered by `scope` in SQL."""
         k = settings.RETRIEVAL_CANDIDATES
         started = time.perf_counter()
         # Embed the question while the BM25 query runs: the embedding call is the slow part.
@@ -73,5 +84,9 @@ class HybridRetriever:
             vector = await SearchRepository(session).vector(
                 scope, embedding.vectors[0], k, self.embedder.model
             )
-        fused = rrf_fuse(bm25, vector, k=settings.RRF_K, top_n=settings.RETRIEVAL_TOP_N)
-        return RetrievalResult(fused, embedding, embed_ms)
+        return Branches(bm25, vector, embedding, embed_ms)
+
+    async def retrieve(self, scope: SearchScope, query: str) -> RetrievalResult:
+        found = await self.branches(scope, query)
+        fused = rrf_fuse(found.bm25, found.vector, k=settings.RRF_K, top_n=settings.RETRIEVAL_TOP_N)
+        return RetrievalResult(fused, found.query_embedding, found.embed_ms)

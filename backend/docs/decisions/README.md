@@ -34,4 +34,6 @@ or after their code; 0012, 0014 and 0015 record choices the owner made in conver
 | 0020 | [Class materials are searched through a class id on every chunk](0020-class-materials-in-search-sql.md) | Accepted | 2026-12-11 | 016 |
 | 0021 | [Review uploads with a model before indexing; hold flagged files, fail closed](0021-content-review-before-indexing.md) | Accepted | 2026-12-11 | 016 |
 | 0022 | [Subject lives on the upload; a picked topic becomes a document list in the search SQL](0022-subject-on-batch-scope-as-document-list.md) | Accepted | 2026-12-12 | 017 |
+| 0023 | [Keep the eval set in the repo, mark relevance by evidence text, run against a separate database](0023-eval-set-in-repo-relevance-by-evidence.md) | Accepted | 2026-12-13 | 018 |
+| 0024 | [Grade answers with Claude as judge, one call per answer, fixed rubric and structured output](0024-claude-as-judge-with-rubric.md) | Accepted | 2026-12-13 | 018 |
 | 0016 | [Guardrails as deterministic checks around the model](0016-deterministic-guardrails.md) | Proposed (branches, not merged) | 2026-12-07 | 010, 011 |

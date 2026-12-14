@@ -42,12 +42,7 @@ from app.db.session import SessionFactory
 from app.ingestion.chunker import ChunkDraft, chunk_document
 from app.ingestion.parsers import NoTextError, UnsupportedFileError, parse
 from app.llm.embeddings import Embedder, EmbeddingError
-from app.llm.moderation import (
-    ModerationError,
-    Moderator,
-    get_moderator,
-    review_windows,
-)
+from app.llm.moderation import ModerationResult, Moderator, get_moderator
 from app.notifications.service import (
     Notifier,
     document_event,
@@ -55,6 +50,7 @@ from app.notifications.service import (
     publish_many,
     review_flagged_event,
 )
+from app.review.check import review_sections
 
 logger = logging.getLogger(__name__)
 
@@ -207,62 +203,32 @@ class IngestionService:
     async def _review(self, document: Document, drafts: list[ChunkDraft]) -> dict[str, object]:
         """Check the text window by window; stop at the first flag. A failure to check counts
         as flagged (fail closed, AC-22). Each call's tokens are recorded."""
-        windows = review_windows(
-            [d.content for d in drafts],
-            settings.MODERATION_WINDOW_CHARS,
-            settings.MODERATION_MAX_WINDOWS,
-        )
-        checked = 0
-        for window in windows:
-            try:
-                result = await self.moderator.check(window)
-            except ModerationError as exc:
-                logger.warning(
-                    "content review unavailable",
-                    extra={"document_id": str(document.id), "error": str(exc)[:200]},
-                )
-                return {
-                    "flagged": True,
-                    "unavailable": True,
-                    "categories": [],
-                    "reason": "Automatic check unavailable",
-                    "model": self.moderator.model,
-                    "windows": len(windows),
-                    "checked": checked,
-                }
-            checked += 1
-            if self.moderator.provider != "none":
-                async with self.session_factory() as session, session.begin():
-                    await UsageRepository(session).record(
-                        LlmUsage(
-                            user_id=document.owner_id,
-                            document_id=document.id,
-                            kind=UsageKind.moderation.value,
-                            provider=self.moderator.provider,
-                            model=result.model or self.moderator.model,
-                            input_tokens=result.input_tokens,
-                            output_tokens=result.output_tokens,
-                            duration_ms=result.duration_ms,
-                            request_id=result.request_id,
-                        )
+
+        async def record(result: ModerationResult) -> None:
+            if self.moderator.provider == "none":
+                return
+            async with self.session_factory() as session, session.begin():
+                await UsageRepository(session).record(
+                    LlmUsage(
+                        user_id=document.owner_id,
+                        document_id=document.id,
+                        kind=UsageKind.moderation.value,
+                        provider=self.moderator.provider,
+                        model=result.model or self.moderator.model,
+                        input_tokens=result.input_tokens,
+                        output_tokens=result.output_tokens,
+                        duration_ms=result.duration_ms,
+                        request_id=result.request_id,
                     )
-            if result.flagged:
-                return {
-                    "flagged": True,
-                    "categories": result.categories,
-                    "reason": result.reason or "Flagged by the automatic check.",
-                    "model": result.model,
-                    "windows": len(windows),
-                    "checked": checked,
-                }
-        return {
-            "flagged": False,
-            "categories": [],
-            "reason": None,
-            "model": self.moderator.model,
-            "windows": len(windows),
-            "checked": checked,
-        }
+                )
+
+        outcome = await review_sections(self.moderator, [d.content for d in drafts], record)
+        if outcome.unavailable:
+            logger.warning(
+                "content review unavailable",
+                extra={"document_id": str(document.id), "error": outcome.error},
+            )
+        return outcome.as_dict()
 
     async def _hold(self, document: Document, review: dict[str, object]) -> None:
         """Keep a flagged file out of search: no chunks, status pending_verification (AC-20),

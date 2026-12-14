@@ -13,6 +13,8 @@ export type ChatStreamEvent =
     }
   | { event: "sources"; data: { sources: Source[] } }
   | { event: "delta"; data: { text: string } }
+  // Output guardrails (spec 011): the checked answer (when it changed) and what was flagged.
+  | { event: "guardrail"; data: { content: string | null; flags: string[]; notice: string | null } }
   // usage is null when the reply didn't come from the model (no documents or no passages found).
   | {
       event: "done";

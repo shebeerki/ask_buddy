@@ -108,8 +108,11 @@ The prompt is the system prompt, the earlier turns of the chat and the passages 
 oldest 20 at a time) with one prompt-cache breakpoint on the last earlier message, so long chats
 reuse the cached prefix ([ADR 0011](decisions/0011-prompt-caching-chat-history.md)). Claude's
 answer is streamed to the browser over SSE ([ADR 0004](decisions/0004-chat-streaming-sse.md)) and
-saved with its sources; every model call writes an `llm_usage` row. Deterministic input and
-output guardrails around this step are proposed on branches ([ADR 0016](decisions/0016-deterministic-guardrails.md)).
+saved with its sources; every model call writes an `llm_usage` row. Deterministic input
+guardrails (spec 010: cleaning, size limit, secret redaction, injection logging, per-user rate
+limit) run before this step, and output guardrails (spec 011: secret redaction, invalid citations
+removed, prompt-leak check, uncited-answer notice) run on the finished answer before it is stored
+([ADR 0016](decisions/0016-deterministic-guardrails.md)).
 
 ## Capacity at 1M chunks (estimates)
 

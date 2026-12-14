@@ -8,6 +8,7 @@ import {
   Layers,
   Lightbulb,
   RotateCcw,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
   Square,
@@ -59,7 +60,7 @@ interface UiMessage {
   usage?: TurnUsage;
   error?: string;
   reason?: FixedReason; // a fixed reply: why there was no answer (spec 003 AC-8a, spec 013)
-  notice?: string; // e.g. input guardrails changed what was sent (spec 010)
+  notice?: string; // guardrails: the question was redacted (spec 010) or the answer flagged (spec 011)
 }
 
 type FixedReason = "no_documents" | "processing" | "nothing_found" | "topic_empty";
@@ -234,6 +235,17 @@ export default function ChatPage() {
               pending += ev.data.text;
               if (!frame) frame = requestAnimationFrame(flush);
               break;
+            case "guardrail": {
+              // Streamed text is replaced by the checked answer, which is also what's stored.
+              cancelAnimationFrame(frame);
+              flush();
+              const { content, notice } = ev.data;
+              updateAssistant(assistantKey, () => ({
+                ...(content !== null ? { content } : {}),
+                ...(notice ? { notice } : {}),
+              }));
+              break;
+            }
             case "done":
               cancelAnimationFrame(frame);
               flush();
@@ -599,6 +611,12 @@ function AssistantMessage({
               </button>
             )}
           </div>
+        )}
+        {message.notice && !message.streaming && (
+          <p className="mt-2 flex items-start gap-1.5 rounded-lg bg-warn-soft px-2.5 py-1.5 text-xs text-warn-ink">
+            <ShieldAlert className="mt-px size-3.5 shrink-0" aria-hidden />
+            {message.notice}
+          </p>
         )}
         {message.status === "interrupted" && !message.streaming && (
           <p className="mt-2 text-xs text-ink-3">Stopped.</p>

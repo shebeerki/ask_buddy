@@ -30,6 +30,7 @@ from app.db.models import DocumentStatus, LlmUsage, MessageRole, MessageStatus, 
 from app.db.repositories.chat import ChatRepository
 from app.db.repositories.documents import DocumentRepository, Topic
 from app.db.repositories.usage import UsageRepository
+from app.guardrails.output.answer import CheckedAnswer, check_answer
 from app.llm.chat import ChatModel, ChatUsage
 from app.llm.embeddings import Embedder, EmbeddingError
 from app.retrieval.hybrid import HybridRetriever
@@ -164,6 +165,7 @@ class ChatService:
         )
         usage = ChatUsage(model=self.chat_model.model)
         parts: list[str] = []
+        checked: CheckedAnswer | None = None
         status = MessageStatus.interrupted  # until the stream finishes
         error: str | None = None
         try:
@@ -179,12 +181,38 @@ class ChatService:
             error = _api_error_detail(exc)
             logger.exception("chat model failed", extra={"session_id": str(session_id)})
         finally:
+            # Output guardrails (spec 011) on the whole answer: after streaming, so they don't
+            # delay the first token. What's stored is the checked text.
+            checked = check_answer(
+                "".join(parts),
+                len(sources),
+                SYSTEM_PROMPT,
+                complete=status == MessageStatus.complete,
+            )
             # Runs on success, on error, and when the client disconnects (cancellation),
             # so shield the writes from the cancellation.
             with anyio.CancelScope(shield=True):
                 assistant_id = await self._finish(
-                    user_id, session_id, "".join(parts), sources, status, usage
+                    user_id, session_id, checked.text, sources, status, usage
                 )
+        if checked.flags:
+            # Flag names and ids only, never the answer text.
+            logger.warning(
+                "output guardrail flagged",
+                extra={
+                    "session_id": str(session_id),
+                    "message_id": assistant_id,
+                    "flags": checked.flags,
+                },
+            )
+            yield ChatEvent(
+                "guardrail",
+                {
+                    "content": checked.text if checked.changed else None,
+                    "flags": checked.flags,
+                    "notice": checked.notice,
+                },
+            )
         if error is not None:
             yield ChatEvent("error", {"detail": error, "message_id": assistant_id})
             return

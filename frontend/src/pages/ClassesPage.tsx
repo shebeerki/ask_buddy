@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, ChevronDown, ChevronRight, FileUp, Upload, Users, X } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Navigate, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "../auth/AuthProvider";
 import { DeleteButton } from "../components/ClassMaterials";
 import { DeleteDocumentDialog } from "../components/DeleteDocumentDialog";
@@ -63,7 +63,17 @@ export default function ClassesPage() {
         {classes.isLoading && <Spinner className="mt-8 size-5 text-ink-3" />}
         {classes.data?.length === 0 && (
           <div className="mt-6">
-            <Alert>You don't teach any class yet. Ask an administrator to add you to one.</Alert>
+            {user?.role === "admin" ? (
+              <Alert>
+                No classes yet. Add a school and its classes on the{" "}
+                <Link to="/admin/schools" className="font-semibold underline">
+                  Schools
+                </Link>{" "}
+                page; they appear here for you to manage.
+              </Alert>
+            ) : (
+              <Alert>You don't teach any class yet. Ask an administrator to add you to one.</Alert>
+            )}
           </div>
         )}
 

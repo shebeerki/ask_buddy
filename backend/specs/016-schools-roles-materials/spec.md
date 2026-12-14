@@ -79,7 +79,8 @@ schools or classes, no way to share documents, and no check on what is uploaded.
 - **AC-13** (US-5) An approved teacher of a class, or an admin, uploads up to 50 files to that class
   as one named batch. Each file is checked like a single upload (type, size, duplicate within the
   class) and the response lists every file: accepted, or rejected with the reason. Accepted files
-  are processed exactly like a personal upload today.
+  are processed exactly like a personal upload today. _Duplicates within the class superseded by
+  019 (failed files are retried; the same content under another name is accepted and copied)._
 - **AC-14** (US-5) A batch can be tracked: the class's batch list (paged) shows name, uploader,
   date and how many files are processing, ready, failed, pending verification and rejected; a
   batch's page lists its files in upload order with each one's status.

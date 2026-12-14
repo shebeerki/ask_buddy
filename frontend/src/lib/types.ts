@@ -119,7 +119,7 @@ export interface BatchDetail extends Batch {
 
 export interface BatchUpload {
   batch: Batch;
-  files: { filename: string; document: DocumentItem | null; error: string | null; existing_id: string | null }[];
+  files: { filename: string; document: DocumentItem | null; error: string | null; existing_id: string | null; note: string | null }[];
 }
 
 export interface TokenResponse {

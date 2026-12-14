@@ -5,7 +5,20 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 
-from sqlalchemy import ColumnElement, and_, delete, false, func, or_, select, update
+from sqlalchemy import (
+    ColumnElement,
+    and_,
+    delete,
+    exists,
+    false,
+    func,
+    insert,
+    literal,
+    or_,
+    select,
+    true,
+    update,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import (
@@ -216,16 +229,106 @@ class DocumentRepository:
     async def get_by_hash(
         self, owner_id: uuid.UUID, content_hash: str, class_id: uuid.UUID | None = None
     ) -> Document | None:
-        """The same file from the same owner, for the same class (or personal when None)."""
+        """The same file from the same owner, for the same class (or personal when None); the
+        oldest if the content is there under several names (spec 019)."""
         same_class = (
             Document.class_id.is_(None) if class_id is None else Document.class_id == class_id
         )
         result = await self.session.execute(
-            select(Document).where(
-                Document.owner_id == owner_id, Document.content_hash == content_hash, same_class
-            )
+            select(Document)
+            .where(Document.owner_id == owner_id, Document.content_hash == content_hash, same_class)
+            .order_by(Document.created_at, Document.id)
+            .limit(1)
         )
         return result.scalar_one_or_none()
+
+    async def same_content(
+        self, content_hash: str, class_id: uuid.UUID | None, owner_id: uuid.UUID
+    ) -> list[Document]:
+        """Files with these bytes in the class, from any uploader; for a personal file (no
+        class), the owner's personal files. Oldest first (spec 019)."""
+        where = (
+            Document.class_id == class_id
+            if class_id is not None
+            else and_(Document.class_id.is_(None), Document.owner_id == owner_id)
+        )
+        result = await self.session.execute(
+            select(Document)
+            .where(where, Document.content_hash == content_hash)
+            .order_by(Document.created_at, Document.id)
+        )
+        return list(result.scalars().all())
+
+    async def ready_twin(self, document: Document, model: str) -> Document | None:
+        """Another indexed file with the same bytes, in the same class (or the owner's personal
+        files), whose chunks all come from `model`: its chunks can be copied (ADR 0025)."""
+        stale = exists().where(Chunk.document_id == Document.id, Chunk.embedding_model != model)
+        has_chunks = exists().where(Chunk.document_id == Document.id)
+        same_place = (
+            Document.class_id == document.class_id
+            if document.class_id is not None
+            else and_(Document.class_id.is_(None), Document.owner_id == document.owner_id)
+        )
+        result = await self.session.execute(
+            select(Document)
+            .where(
+                Document.id != document.id,
+                Document.content_hash == document.content_hash,
+                Document.status == DocumentStatus.indexed.value,
+                same_place,
+                has_chunks,
+                ~stale,
+            )
+            .order_by(Document.created_at, Document.id)
+            .limit(1)
+        )
+        return result.scalar_one_or_none()
+
+    async def copy_chunks(self, source_id: uuid.UUID, target: Document) -> int:
+        """Replace `target`'s chunks with copies of `source_id`'s current chunks, re-labelled
+        with the target's id, owner, class and filter columns. Vectors are copied, not
+        recomputed. Runs in the caller's transaction. Returns the number copied."""
+        await self.session.execute(delete(Chunk).where(Chunk.document_id == target.id))
+        columns = [
+            "document_id",
+            "owner_id",
+            "class_id",
+            "chunk_index",
+            "title",
+            "heading_path",
+            "content",
+            "token_count",
+            "page_number",
+            "doc_type",
+            "access_level",
+            "is_current",
+            "embedding",
+            "embedding_model",
+            "content_hash",
+            "metadata_",
+        ]
+        source = select(
+            literal(target.id, Chunk.document_id.type),
+            literal(target.owner_id, Chunk.owner_id.type),
+            literal(target.class_id, Chunk.class_id.type),
+            Chunk.chunk_index,
+            Chunk.title,
+            Chunk.heading_path,
+            Chunk.content,
+            Chunk.token_count,
+            Chunk.page_number,
+            literal(target.doc_type, Chunk.doc_type.type),
+            literal(target.access_level, Chunk.access_level.type),
+            true(),
+            Chunk.embedding,
+            Chunk.embedding_model,
+            Chunk.content_hash,
+            Chunk.metadata_,
+        ).where(Chunk.document_id == source_id, Chunk.is_current)
+        result = await self.session.execute(
+            insert(Chunk).from_select([getattr(Chunk, c) for c in columns], source)
+        )
+        return int(result.rowcount or 0)  # type: ignore[attr-defined]  # CursorResult
 
     async def chunk_count(self, document_id: uuid.UUID) -> int:
         result = await self.session.execute(

@@ -54,6 +54,7 @@ ADRs, checking the ACs by hand and closing test gaps. Don't do this for new feat
 | 016 | [Schools, classes and roles, with class materials and content review](016-schools-roles-materials/spec.md) | In progress | 0019, 0020, 0021 | T8 leftovers (phone, dark mode); T9 check by hand with a real API key. 014 must be re-planned on top (migration becomes 0004; topic scope inside ADR 0020's scope) |
 | 017 | [Narrow a question to a class, subject or chapter; delete class files](017-subject-chapter-scope/spec.md) | In progress | 0022 | T4 check by hand with a real API key. Covers most of 014's need for class materials |
 | 018 | [Evaluation suite: retrieval, answers, "I don't know", content check](018-evals/spec.md) | In progress | 0023, 0024 | T1 onward |
+| 019 | [Upload a failed file again; reuse processing of the same content](019-reupload-same-content/spec.md) | In progress | 0025 | Changes 016 AC-13 (duplicates in a class) |
 
 ## Gaps against the constitution
 

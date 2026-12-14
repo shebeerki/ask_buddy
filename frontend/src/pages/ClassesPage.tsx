@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ChevronDown, ChevronRight, FileUp, Upload, Users, X } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, FileUp, RotateCw, Upload, Users, X } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, Navigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "../auth/AuthProvider";
@@ -277,6 +277,7 @@ function BatchUploadForm({ classId, onDone }: { classId: string; onDone: () => v
   };
 
   const rejected = result?.files.filter((f) => f.error) ?? [];
+  const noted = result?.files.filter((f) => !f.error && f.note) ?? [];
   return (
     <form onSubmit={submit} className="space-y-3 rounded-2xl border border-line bg-surface p-4 shadow-soft">
       <div className="text-sm font-semibold">Upload materials</div>
@@ -316,6 +317,11 @@ function BatchUploadForm({ classId, onDone }: { classId: string; onDone: () => v
           {rejected.map((f) => (
             <div key={f.filename} className="text-xs">
               {f.filename}: {f.error}
+            </div>
+          ))}
+          {noted.map((f) => (
+            <div key={f.filename} className="text-xs">
+              {f.filename}: {f.note}
             </div>
           ))}
         </Alert>
@@ -375,6 +381,7 @@ function BatchRow({ batch }: { batch: Batch }) {
               <li key={d.id} className="flex flex-wrap items-center gap-2">
                 <span className="min-w-0 flex-1 truncate">{d.title || d.filename}</span>
                 <StatusBadge status={d.status} />
+                {d.status === "failed" && <UploadAgainButton doc={d} batch={batch} />}
                 <DeleteButton filename={d.filename} onClick={() => setDeleting(d)} />
                 {(d.error || d.review?.reason) && <span className="w-full text-xs text-ink-3">{d.error || d.review?.reason}</span>}
               </li>
@@ -384,6 +391,48 @@ function BatchRow({ batch }: { batch: Batch }) {
         </div>
       )}
     </li>
+  );
+}
+
+/** Upload a failed file again in place: same upload, same position (spec 019 AC-1). The same
+ * bytes just retry the processing. */
+function UploadAgainButton({ doc, batch }: { doc: DocumentItem; batch: Batch }) {
+  const queryClient = useQueryClient();
+  const input = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const send = async (file: File | undefined) => {
+    if (!file) return;
+    const form = new FormData();
+    form.append("file", file);
+    setBusy(true);
+    setError(null);
+    try {
+      await uploadWithProgress<DocumentItem>(`/api/v1/documents/${doc.id}/file`, form, () => {}, "PUT");
+      await queryClient.invalidateQueries({ queryKey: ["classes", batch.class_id, "batches"] });
+      void queryClient.invalidateQueries({ queryKey: ["documents"] });
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Upload failed.");
+    } finally {
+      setBusy(false);
+      if (input.current) input.current.value = "";
+    }
+  };
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => input.current?.click()}
+        disabled={busy}
+        aria-label={`Upload ${doc.filename} again`}
+        title="Upload again"
+        className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-ink-2 transition hover:bg-surface-2 hover:text-ink disabled:opacity-50 md:h-8"
+      >
+        {busy ? <Spinner className="size-4" /> : <RotateCw className="size-4" aria-hidden />} Upload again
+      </button>
+      <input ref={input} type="file" accept={ACCEPT} className="sr-only" onChange={(e) => void send(e.target.files?.[0])} />
+      {error && <span className="w-full text-xs text-danger-ink">{error}</span>}
+    </>
   );
 }
 

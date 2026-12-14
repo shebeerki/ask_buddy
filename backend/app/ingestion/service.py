@@ -59,6 +59,10 @@ _slots = asyncio.Semaphore(2)
 _running: set[asyncio.Task[None]] = set()
 
 
+class _NothingCopiedError(Exception):
+    """The twin had no chunks left to copy; the copy is rolled back and the file processed."""
+
+
 class SupersededError(Exception):
     """The document was replaced or deleted while this run was working on it."""
 
@@ -93,6 +97,8 @@ class IngestionService:
             try:
                 document = await self._start(document_id)
                 if document is None:
+                    return
+                if await self._copy_from_twin(document):
                     return
                 drafts = await self._parse_and_chunk(document)
                 review: dict[str, object] | None = None
@@ -133,6 +139,48 @@ class IngestionService:
             ),
         )
         return document
+
+    async def _copy_from_twin(self, document: Document) -> bool:
+        """If a ready file has the same bytes (same class, or the owner's personal files), copy
+        its chunks and vectors: no parse, chunk, review or embedding (spec 019, ADR 0025).
+        A twin is indexed, so it passed the content check or an admin approved it."""
+        try:
+            async with self.session_factory() as session, session.begin():
+                repo = DocumentRepository(session)
+                twin = await repo.ready_twin(document, self.embedder.model)
+                if twin is None:
+                    return False
+                # Locked: a replace or delete either finished before this check or waits.
+                if await repo.lock_content_hash(document.id) != document.content_hash:
+                    raise SupersededError
+                count = await repo.copy_chunks(twin.id, document)
+                if count == 0:
+                    raise _NothingCopiedError  # twin lost its chunks meanwhile: roll back
+                await repo.set_status(document.id, DocumentStatus.indexed, title=twin.title)
+                await repo.set_review(document.id, {"flagged": False, "copied_from": str(twin.id)})
+                title = twin.title
+                twin_id = twin.id
+        except _NothingCopiedError:
+            return False
+        logger.info(
+            "document copied",
+            extra={
+                "document_id": str(document.id),
+                "copied_from": str(twin_id),
+                "chunk_count": count,
+            },
+        )
+        await self.notifier.publish(
+            document.owner_id,
+            document_event(
+                document_id=document.id,
+                filename=document.filename,
+                title=title,
+                status=DocumentStatus.indexed.value,
+                chunk_count=count,
+            ),
+        )
+        return True
 
     async def _parse_and_chunk(self, document: Document) -> list[ChunkDraft]:
         path = Path(document.storage_path)

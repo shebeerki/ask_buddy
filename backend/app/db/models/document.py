@@ -15,7 +15,6 @@ from sqlalchemy import (
     Index,
     Integer,
     Text,
-    UniqueConstraint,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
@@ -55,13 +54,16 @@ class Document(TimestampMixin, Base):
             "review_decision IS NULL OR review_decision IN ('approved', 'rejected')",
             name="review_decision_valid",
         ),
-        # Duplicate check (spec 002 AC-17) is per user and class: two users may upload the same
-        # file, and a teacher may give one file to two classes (ADR 0020).
-        UniqueConstraint(
+        # Duplicate check (spec 002 AC-17) is per user, class and file name: two users may
+        # upload the same file, a teacher may give one file to two classes (ADR 0020), and the
+        # same content under another name is a separate file (spec 019, ADR 0025).
+        Index(
+            "uq_documents_owner_class_hash_filename",
             "owner_id",
             "class_id",
             "content_hash",
-            name="uq_documents_owner_id_class_id_content_hash",
+            text("lower(filename)"),
+            unique=True,
             postgresql_nulls_not_distinct=True,
         ),
         # "My documents, newest first". Also serves lookups by owner_id.

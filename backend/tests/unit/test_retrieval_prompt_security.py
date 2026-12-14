@@ -115,3 +115,12 @@ async def test_fake_embedder_is_deterministic_and_normalised() -> None:
     assert a.vectors == b.vectors
     assert len(a.vectors[0]) == 1024
     assert sum(v * v for v in a.vectors[0]) == pytest.approx(1.0)
+
+
+def test_repeated_passages_count_once() -> None:
+    """Spec 019 AC-6: files with the same content have the same chunks; keep the first."""
+    from app.retrieval.hybrid import unique_passages
+
+    a, b, c = _hit(1, "same text"), _hit(2, "same text"), _hit(3, "other")
+    assert [h.chunk_id for h in unique_passages([a, c, b])] == [1, 3]
+    assert unique_passages([]) == []

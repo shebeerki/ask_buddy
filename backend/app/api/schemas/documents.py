@@ -84,6 +84,7 @@ class BatchFileResult(BaseModel):
     document: DocumentOut | None = None
     error: str | None = None
     existing_id: uuid.UUID | None = None
+    note: str | None = None  # a retry, or content reused from a ready file (spec 019)
 
 
 class BatchUploadOut(BaseModel):

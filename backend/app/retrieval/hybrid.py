@@ -37,6 +37,18 @@ class RetrievalResult:
     embed_ms: int
 
 
+def unique_passages(hits: list[ChunkHit]) -> list[ChunkHit]:
+    """Keep the first hit per chunk text, in rank order. Files with the same content have the
+    same chunks (spec 019, ADR 0025); one copy is enough for the answer."""
+    seen: set[str] = set()
+    unique = []
+    for hit in hits:
+        if hit.content not in seen:
+            seen.add(hit.content)
+            unique.append(hit)
+    return unique
+
+
 def rrf_fuse(
     bm25: list[ChunkHit], vector: list[ChunkHit], *, k: int, top_n: int
 ) -> list[RankedChunk]:
@@ -67,7 +79,8 @@ class HybridRetriever:
         self.session_factory = session_factory
 
     async def branches(self, scope: SearchScope, query: str) -> Branches:
-        """The top `RETRIEVAL_CANDIDATES` of each branch, both filtered by `scope` in SQL."""
+        """The top `RETRIEVAL_CANDIDATES` of each branch, both filtered by `scope` in SQL, with
+        repeated passages dropped."""
         k = settings.RETRIEVAL_CANDIDATES
         started = time.perf_counter()
         # Embed the question while the BM25 query runs: the embedding call is the slow part.
@@ -84,7 +97,7 @@ class HybridRetriever:
             vector = await SearchRepository(session).vector(
                 scope, embedding.vectors[0], k, self.embedder.model
             )
-        return Branches(bm25, vector, embedding, embed_ms)
+        return Branches(unique_passages(bm25), unique_passages(vector), embedding, embed_ms)
 
     async def retrieve(self, scope: SearchScope, query: str) -> RetrievalResult:
         found = await self.branches(scope, query)

@@ -168,6 +168,7 @@ async def upload_batch(
                 document=document_out(r.document, 0) if r.document else None,
                 error=r.error,
                 existing_id=r.existing_id,
+                note=r.note,
             )
             for r in results
         ],

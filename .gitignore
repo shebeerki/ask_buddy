@@ -34,3 +34,6 @@ commands.txt
 
 # Playwright MCP screenshots and logs
 .playwright-mcp/
+
+# Local notes, kept out of the repo
+backend/README.md

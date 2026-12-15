@@ -52,6 +52,16 @@ class UserRepository:
         )
         return list(rows.scalars().all())
 
+    async def pending_members(self, role: str | None = None) -> list[User]:
+        """Teachers and students waiting for approval, oldest first."""
+        roles = [role] if role else [UserRole.teacher.value, UserRole.student.value]
+        rows = await self.session.execute(
+            select(User)
+            .where(User.status == UserStatus.pending.value, User.role.in_(roles))
+            .order_by(User.created_at, User.id)
+        )
+        return list(rows.scalars().all())
+
     def _where(self, f: UserFilters) -> list[ColumnElement[bool]]:
         where: list[ColumnElement[bool]] = []
         if f.role:

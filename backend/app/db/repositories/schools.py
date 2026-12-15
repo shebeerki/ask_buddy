@@ -59,6 +59,14 @@ class SchoolRepository:
         )
         return rows.scalar_one_or_none()
 
+    async def schools_named(self, name: str, emirate: str | None = None) -> list[School]:
+        """Schools with this name, case ignored (the admin CLI looks schools up by name)."""
+        stmt = select(School).where(func.lower(School.name) == name.strip().lower())
+        if emirate is not None:
+            stmt = stmt.where(School.emirate == emirate)
+        rows = await self.session.execute(stmt.order_by(School.emirate))
+        return list(rows.scalars().all())
+
     async def name_taken(
         self, name: str, emirate: str, *, except_id: uuid.UUID | None = None
     ) -> bool:

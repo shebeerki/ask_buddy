@@ -25,7 +25,7 @@ Loaded when working in `backend/`. Root rules in `../CLAUDE.md` still apply.
 | `app/observability/` | Logging, tracing |
 | `app/access.py` | Who may search, read and change what: `search_scope`, `can_manage_class` (spec 016) |
 | `app/accounts/`, `app/schools/`, `app/materials/`, `app/review/` | Services for sign-up and approvals, schools, class batches, admin review decisions; `app/review/check.py` is the content-check loop shared by ingestion and the eval |
-| `app/cli.py` | Admin tasks outside the API (`python -m app.cli create-admin`) |
+| `app/cli.py` | Admin tasks outside the API: `create-admin`, `create-school`, `create-teacher`, `create-student`, `approve-all` (`python -m app.cli <command>`) |
 | `app/config.py` | `pydantic-settings` `Settings`; read config only through it |
 | `app/dependencies.py` | FastAPI dependencies (session, settings, services) |
 

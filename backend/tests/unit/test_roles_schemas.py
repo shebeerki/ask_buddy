@@ -7,7 +7,7 @@ from pydantic import ValidationError
 
 from app.api.schemas.auth import SignupIn
 from app.api.schemas.schools import SchoolIn
-from app.cli import parse_args
+from app.cli import grade_ids, parse_args
 from app.db.models import EMIRATES, GRADE_LEVELS
 
 SCHOOL = str(uuid.uuid4())
@@ -76,3 +76,27 @@ def test_cli_parses_create_admin() -> None:
     )
     with pytest.raises(SystemExit):
         parse_args(["create-admin"])  # email is required
+
+
+def test_cli_parses_people_and_schools() -> None:
+    teacher = parse_args(
+        ["create-teacher", "--email", "t@s.ae", "--school", "Al Noor", "--grades", "g9", "Grade 10"]
+    )
+    assert (teacher.command, teacher.grades, teacher.emirate) == (
+        "create-teacher",
+        ["g9", "Grade 10"],
+        None,
+    )
+    student = parse_args(["create-student", "--email", "s@s.ae", "--school", "X", "--grade", "g9"])
+    assert student.grade == "g9"
+    assert parse_args(["approve-all"]).role is None
+    with pytest.raises(SystemExit):
+        parse_args(["create-school", "--name", "X", "--emirate", "Muscat", "--grades", "g9"])
+    with pytest.raises(SystemExit):
+        parse_args(["approve-all", "--role", "admin"])
+
+
+def test_cli_reads_grades_as_written_on_the_site() -> None:
+    assert grade_ids(["Grade 9", "g9", "KG 1", "pre-kg", "grade_13"]) == [12, 2, 1, 16]
+    with pytest.raises(SystemExit, match="Unknown grade"):
+        grade_ids(["Grade 14"])

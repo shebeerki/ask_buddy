@@ -130,6 +130,33 @@ uv run python -m app.cli create-admin --email admin@example.com --name "Site Adm
 Then sign in as the admin, add the school and its grades under **Admin → Schools** (this creates
 the classes), and approve teachers under **Admin → People**; teachers approve their students.
 
+### Create schools, teachers and students from the CLI
+
+The same steps without the web pages, in the same `railway ssh` shell (locally, use
+`uv run python` in place of `/opt/venv/bin/python`). Create the admin first: it is recorded as
+the school's creator and as the approver.
+
+```bash
+PY=/opt/venv/bin/python
+$PY -m app.cli create-school --name "Al Noor School" --emirate Dubai --curriculum CBSE \
+  --grades "Grade 9" "Grade 10"
+$PY -m app.cli create-teacher --email teacher@yourdomain.com --name "Ms Sara" \
+  --school "Al Noor School" --grades "Grade 9" "Grade 10"
+$PY -m app.cli create-student --email student@yourdomain.com --name "Omar" \
+  --school "Al Noor School" --grade "Grade 9"
+$PY -m app.cli approve-all                 # every pending teacher and student
+$PY -m app.cli approve-all --role student  # only students
+```
+
+- `create-school` prints the school's id and one class id per grade. `--emirate` is one of
+  Abu Dhabi, Dubai, Sharjah, Ajman, Umm Al Quwain, Ras Al Khaimah, Fujairah.
+- Grades are written as on the site (`"Grade 9"`, `"KG 1"`, `"Pre-KG"`) or by code (`g9`, `kg1`).
+- `--school` takes the name (case ignored) or the id; add `--emirate` when two schools share a
+  name. The school must already run the grades you give.
+- Teachers and students are created already approved. The password is asked for (at least 8
+  characters), or read from `USER_PASSWORD` when you script several accounts.
+- An email that already has an account is refused; change it on the **Admin → People** page.
+
 ### Check the app
 
 - Open `https://<web domain>`: sign up, upload a file, watch it turn Ready.

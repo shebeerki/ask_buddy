@@ -1,11 +1,14 @@
 """Spec 016: sign-up with school and class, the approval chain, admin user list (AC-1 to AC-7,
 AC-26, AC-27)."""
 
+import uuid
+
 import httpx
+import pytest
 from sqlalchemy import select
 
-from app.cli import create_admin
-from app.db.models import TeacherClass, User, UserStatus
+from app.cli import approve_all, create_admin, create_member, create_school
+from app.db.models import TeacherClass, User, UserRole, UserStatus
 from app.db.session import SessionFactory
 from tests.integration import support
 from tests.integration.fixtures16 import RecordingNotifier
@@ -292,3 +295,52 @@ async def test_admin_assigns_teacher_to_any_class(
             assert rows.first() is None
     finally:
         await support.drop_school(other)
+
+
+async def test_cli_creates_school_teacher_and_student(
+    client: httpx.AsyncClient, emails: list[str]
+) -> None:
+    """The CLI makes a school with its classes, then approved teachers and students in it."""
+    boss = "cli-boss@example.com"
+    teacher_email, student_email = "cli-teacher@example.com", "cli-student@example.com"
+    emails.extend([boss, teacher_email, student_email])
+    await create_admin(boss, "Boss", "a-long-password-123")
+    name = f"CLI School {uuid.uuid4().hex[:8]}"
+    school = await create_school(name, "Sharjah", ["Grade 9", "g10", "Grade 9"], "British")
+    made = support.TestSchool(school.id, name, {c.grade_level_id: c.id for c in school.classes})
+    try:
+        assert set(made.classes) == {GRADE_9, GRADE_10}
+        with pytest.raises(SystemExit, match="already exists"):
+            await create_school(name.upper(), "Sharjah", ["g9"])
+
+        teacher = await create_member(
+            UserRole.teacher, teacher_email, "Ms T", "teacher-pass", name.lower(), ["g9", "g10"]
+        )
+        student = await create_member(
+            UserRole.student, student_email, "S", "student-pass", str(school.id), ["Grade 9"]
+        )
+        assert (teacher.status, student.status) == ("approved", "approved")
+        assert student.class_id == made.classes[GRADE_9]
+        logged_in = await client.post(
+            "/api/v1/auth/login", json={"email": teacher_email, "password": "teacher-pass"}
+        )
+        assert logged_in.status_code == 200, logged_in.text
+        mine = await client.get(
+            "/api/v1/classes/mine",
+            headers={"Authorization": f"Bearer {logged_in.json()['access_token']}"},
+        )
+        assert {c["id"] for c in mine.json()} == {str(i) for i in made.classes.values()}
+
+        with pytest.raises(SystemExit, match="already exists"):
+            await create_member(UserRole.student, student_email, None, "x" * 8, name, ["g9"])
+        with pytest.raises(SystemExit, match="no class for Grade 11"):
+            await create_member(UserRole.teacher, "x@example.com", None, "x" * 8, name, ["g11"])
+        with pytest.raises(SystemExit, match="No school"):
+            await create_member(UserRole.teacher, "x@example.com", None, "x" * 8, "Nowhere", ["g9"])
+
+        await support.set_status(student_email, UserStatus.pending)
+        approved = await approve_all(UserRole.student.value)
+        assert student_email in [u.email for u in approved]
+        assert teacher_email not in [u.email for u in approved]
+    finally:
+        await support.drop_school(made)
